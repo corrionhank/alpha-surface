@@ -441,6 +441,132 @@ or the longest listed tenor in place of 90 days.
 
 ---
 
+## 16. Portfolio risk
+
+Per position on the Risk page (`derive.portfolio`, `derive.bonds`), in dollars. $n$ is the
+quantity (negative short), $m$ the multiplier, $S$ the underlying's price.
+
+**Dollar Greeks.** Equity options are Black-Scholes on spot with the name's dividend yield
+(section 3); options on futures are Black-76 on the futures price ($q = r$). Stock, ETFs and
+futures have $\Delta = 1$.
+
+$$\Delta_{\text{USD}} = n\,m\,\Delta\,S \qquad \Gamma_{1\%} = \frac{n\,m\,\Gamma\,S^2}{100} \qquad \Theta_{\text{USD}} = \frac{n\,m\,\Theta}{365} \qquad \mathcal{V}_{\text{USD}} = \frac{n\,m\,\mathcal{V}}{100}$$
+
+$\Gamma_{1\%}$ is the change in $\Delta_{\text{USD}}$ for a 1% move in the underlying.
+
+**Beta.** OLS slope of the position's daily log returns on SPY's over the last 252 sessions (at
+least 120 shared). SPY-weighted delta is $\sum \beta\,\Delta_{\text{USD}}$, divided by SPY's price for
+shares.
+
+$$\beta = \frac{\operatorname{cov}(r, r_{\text{SPY}})}{\operatorname{var}(r_{\text{SPY}})}$$
+
+**Bonds.** Semiannual coupons at annual rate $c$, yield $y$ compounded semiannually, time in coupon
+periods $t_k = w + k$ with $w$ the fraction of the current period left. Per 100 face:
+
+$$P_{\text{dirty}} = \sum_{k=0}^{n-1} \frac{100\,c/2}{(1 + y/2)^{t_k}} + \frac{100}{(1 + y/2)^{t_{n-1}}} \qquad P_{\text{clean}} = P_{\text{dirty}} - 100\,\tfrac{c}{2}\,(1 - w)$$
+
+Yield from a clean price by Brent's method. Duration, convexity and DV01 by repricing one basis
+point either side, $\delta = 0.0001$:
+
+$$D = \frac{P_- - P_+}{2\,\delta\,P} \qquad C = \frac{P_+ + P_- - 2P}{P\,\delta^2} \qquad \text{DV01} = \frac{P_+ - P_-}{2}$$
+
+**Bond funds and Treasury futures.** Rate risk measured, not modeled: $b$, the slope of daily log
+returns on the daily change in the 10-year yield (decimal), gives $\text{DV01}_{\text{USD}} = \Delta_{\text{USD}}\,b \times 10^{-4}$.
+
+**Sectors.** A stock carries its own sector. A fund, an index option or an equity index future is
+split by the sector weights of the fund behind it (SPX and /ES through SPY, NDX and /NQ through
+QQQ, RUT and /RTY through IWM, /YM through DIA), normalized to sum to one. Other asset classes are
+their own group. Effective sectors $= 1/\sum s_i^2$, $s_i$ each sector's share of gross $|\Delta_{\text{USD}}|$.
+
+**Profile and stress grid.** SPY moves by a log return $x$, each position by $\beta x$, options
+revalued in full at IV times a scale $k$ with $h$ sessions gone ($T - h/252$), yields unchanged.
+$x$ runs over multiples of the horizon SD, $\sigma_{\text{SPY}}\sqrt{h/252}$, from SPY's implied
+vol. Yield shifts reprice bonds on duration and convexity and everything else on DV01.
+
+**Replay.** Today's book on each of the last 504 overlapping $h$-session windows: each position
+moves by its own series' return $\ln(P_t / P_{t-h})$, bonds by the window's yield change
+interpolated linearly in maturity between the 3-month, 5, 10 and 30-year yields, options revalued
+in full with IV held. With $L$ the book's P&L per window:
+
+$$\text{VaR}_{95} = -Q_{0.05}(L) \qquad \text{ES}_{95} = -\operatorname{E}\left[L \mid L \le Q_{0.05}(L)\right]$$
+
+A position's tail loss is its average P&L on those same worst windows, so the tail losses add up
+to ES. Overlapping windows are not independent outcomes.
+
+**Hedges.** For an instrument whose one-unit P&L per window is $u = P\,m\,(e^{r} - 1)$, the
+minimum-variance size and the share of variance it removes:
+
+$$n^* = -\frac{\operatorname{cov}(L, u)}{\operatorname{var}(u)} \qquad R^2 = \operatorname{corr}(L, u)^2$$
+
+A sector ETF is fitted to its sector's slice of $L$. Beta-neutral size:
+$-\sum \beta\,\Delta_{\text{USD}} \,/\, (P\,m\,\beta_{\text{hedge}})$.
+
+**Events.** Earnings $d$ days out: the name's positions revalued at $\pm\sigma\sqrt{(d + 1)/365}$,
+$\sigma$ the name's IV for that horizon. Key macro releases: the whole book at SPY's one-day SD,
+$\sigma_{30}/\sqrt{252}$.
+
+---
+
+## 17. Fair value off the smile
+
+On the NDX page (`derive.fair_value`), per expiry, same-day included.
+
+**Time.** As in section 15, but floored at a minute rather than an hour, so the last hour of a
+same-day expiry prices. AM-settled expiries run to 09:30 ET, PM-settled to 16:00 ET.
+
+**Forward.** Put-call parity as in section 15. Its carry, the financing rate less the dividend
+yield it prices in, needs no rate input; shown from 14 days out, since sooner a point of forward
+noise is several percent a year:
+
+$$r - q = \frac{\ln(F/S)}{T}$$
+
+**Smile.** SVI in total variance $w = \sigma^2 T$ against $k = \ln(K/F)$, fitted to the section 15
+mids in standardized units $u = k / (\sigma_{\text{ATM}}\sqrt{T})$, $y = w / (\sigma_{\text{ATM}}^2 T)$:
+
+$$y(u) = a + b\left(\rho\,(u - m) + \sqrt{(u - m)^2 + s^2}\right)$$
+
+Least squares on the vol error, each point weighted by the vol points its spread spans,
+$(\text{ask} - \text{bid}) / \mathcal{V}$ floored at 0.2, with a soft-L1 loss at one spread. Fewer
+than five points: linear in $k$ through the mids, flat past the ends.
+
+**Fair value.** Black-76 at the fitted vol, $\hat\sigma(K)$, on $F$, for every call and put.
+Rich when the bid is above it, cheap when the ask is below it, in line otherwise; no verdict past
+the fitted strikes.
+
+**Greeks.** Black-76 at $\hat\sigma(K)$ against the forward, moved to spot by $F/S$: delta times
+$F/S$, gamma times $(F/S)^2$. Theta holds the forward; per hour when the expiry settles within a
+day. Dollars per contract are points times 100.
+
+**Priced against realized.** The at-the-forward straddle at $\hat\sigma(F)$, against the same
+straddle at 21-session realized vol over the trading time left, $n$ sessions of the NYSE calendar
+(a partial session by its share), $T_{\text{RV}} = n / 252$.
+
+---
+
+## 18. Mispricings
+
+On the 0DTE page (`derive.mispricing`), each scan of today's expiry, at the quoted bid $b$ and ask
+$a$. Against the smile, inside the fitted strikes, with $\hat C$ the section 17 fair value:
+
+$$\text{bid over fair: } b - \hat C \qquad \text{ask under fair: } \hat C - a$$
+
+Against no-arbitrage bounds, no model, over adjacent listed strikes $K_1 < K_2$ (and $K_3$), each
+side quoted with $a \ge b \ge 0$, $D = e^{-rT}$, $w = (K_3 - K_2)/(K_3 - K_1)$:
+
+| Rule | Edge (calls; puts mirror) |
+|---|---|
+| Inverted vertical | $b_{C}(K_2) - a_{C}(K_1)$; puts $b_P(K_1) - a_P(K_2)$ |
+| Vertical over width | $b_C(K_1) - a_C(K_2) - D(K_2 - K_1)$; puts $b_P(K_2) - a_P(K_1) - D(K_2 - K_1)$ |
+| Negative butterfly | $b(K_2) - w\,a(K_1) - (1 - w)\,a(K_3)$ |
+| Box off par | $D(K_2 - K_1) - [a_C(K_1) - b_C(K_2) + a_P(K_2) - b_P(K_1)]$, or $[b_C(K_1) - a_C(K_2) + b_P(K_2) - a_P(K_1)] - D(K_2 - K_1)$ |
+
+A positive edge is a mispricing. The scan keeps those of a tick or more (0.05, XSP 0.01) and the
+page shows those over its threshold, in dollars per contract (points times 100). One counts once
+it shows on two scans in a row; it closes when a scan no longer shows it, and its duration is
+first to last scan seen, its peak edge the largest seen.
+
+---
+
 *2026-07-10: initial formula reference.*
 *2026-07-13: section 11, pot odds.*
 *2026-08-09: section 12, regime flag.*
@@ -448,3 +574,6 @@ or the longest listed tenor in place of 90 days.
 *2026-10-07: section 14, simulation and scenarios.*
 *2026-10-08: trimmed to what the code computes (range estimators, technical indicators, beta, Breeden-Litzenberger removed); section 14 describes the engine behind the Screener's comparison.*
 *2026-10-08: section 15, volatility surface (parity forward, Black-76, vol grid).*
+*2026-10-12: section 16, portfolio risk (dollar Greeks, beta, bonds, sectors, replay, hedges).*
+*2026-10-15: section 17, fair value off the smile (NDX, same-day expiries).*
+*2026-10-15: section 18, mispricings (0DTE page): off the smile and no-arbitrage bounds.*

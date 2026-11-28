@@ -193,7 +193,8 @@ def tag_html(text: str) -> str:
 
 
 def badge_html(text: str, status: str | None) -> str:
-    """Status badge: status color on a 10% tint of itself, or neutral when status is None."""
+    """Badge: a status (good, warn, risk) or a category mark (accent, violet) on a tint of its
+    color, or neutral when status is None."""
     cls = f"badge badge-{status}" if status else "badge"
     return f'<span class="{cls}">{escape(text)}</span>'
 
@@ -207,7 +208,7 @@ def _css() -> str:
   --fg: {T["fg"]}; --fg-muted: {T["fg_muted"]}; --fg-subtle: {T["fg_subtle"]};
   --good: {T["good"]}; --warn: {T["warn"]}; --risk: {T["risk"]};
   --accent: {T["accent"]}; --accent-strong: {T["accent_strong"]}; --accent-tint: {T["accent_tint"]};
-  --navy: {T["navy"]};
+  --violet: {T["violet"]}; --navy: {T["navy"]};
   --r-sm: 4px; --r-md: 6px; --r-lg: 8px;
   --shadow-pop: 0 8px 24px -8px rgba(0,0,0,0.18);
   --serif: {SERIF}; --sans: {SANS}; --mono: {MONO};
@@ -238,9 +239,11 @@ header[data-testid="stHeader"] {{ background: var(--surface); border-bottom: 1px
   color: var(--fg) !important; box-shadow: inset 0 -2px 0 var(--accent);
 }}
 
-/* Page: full-width grid with fixed gutters; the market bar sits flush under the header. */
+/* Page: full-width grid with fixed gutters, wider on wide screens; the market bar sits flush
+   under the header. */
 :root {{ --gutter: 1.25rem; }}
-@media (min-width: 1024px) {{ :root {{ --gutter: 2rem; }} }}
+@media (min-width: 1024px) {{ :root {{ --gutter: 3rem; }} }}
+@media (min-width: 1600px) {{ :root {{ --gutter: 5rem; }} }}
 [data-testid="stMainBlockContainer"] {{
   max-width: {CONTENT_WIDTH}; margin: 0 auto; padding: var(--header) var(--gutter) 4rem;
 }}
@@ -431,6 +434,11 @@ header[data-testid="stHeader"] {{ background: var(--surface); border-bottom: 1px
 .badge-good {{ background: rgba(29,122,62,0.10); color: var(--good); }}
 .badge-warn {{ background: rgba(143,91,0,0.10); color: var(--warn); }}
 .badge-risk {{ background: rgba(180,35,24,0.10); color: var(--risk); }}
+/* Category marks, not status: blue for tickers and earnings, violet for rates and key releases.
+   Violet text is mixed toward ink so it reads at 12px. */
+.badge-accent {{ background: var(--accent-tint); color: var(--accent-strong); }}
+.badge-violet {{ background: color-mix(in srgb, var(--violet) 12%, transparent);
+  color: color-mix(in srgb, var(--violet), var(--fg) 30%); }}
 
 /* Controls: white inputs with a gray edge, square-ish corners. */
 [data-testid="stMain"] [data-baseweb="input"], [data-testid="stMain"] [data-baseweb="select"] > div,

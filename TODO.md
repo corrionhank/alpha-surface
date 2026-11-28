@@ -36,6 +36,8 @@ anything outward-facing).
 - [ ] Earnings and dividend markers on charts.
 - [ ] Read-only import of tastytrade watchlists.
 - [ ] Pricer and Scenarios priced from the chain's skew instead of one flat IV.
+- [ ] Risk: futures and futures options priced off the month held (its own streamer symbol and
+      mark) rather than the front month and the root's IV; a skew-aware stress grid.
 - [ ] Compact the per-pull reference Parquet files; show quote age; evict dead streamer symbols.
 - [ ] Real authentication in place of the mock sign-in.
 - [ ] Move collection to a Linux host when one is available.

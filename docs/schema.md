@@ -15,11 +15,13 @@ and is stored as it was returned (`docs/architecture.md`, data flow).
 | `etf_holdings` | Yahoo | day partitions, one file per pull | append | `storage.reference` |
 | `news` | Yahoo search, Finnhub | day partitions, one file per pull | append | `storage.reference` |
 | `econ_calendar` | Yahoo, FRED fallback | day partitions, one file per pull | append | `storage.reference` |
+| `earnings_calendar` | Yahoo | day partitions, one file per pull | append | `storage.reference` |
 | `instruments` | tastytrade | day partitions, one file per pull | append | `storage.reference` |
 | `fundamentals` | Yahoo | day partitions, one file per pull | append | `storage.reference` |
 | `financials` | Yahoo | day partitions, one file per pull | append | `storage.reference` |
 | `earnings` | Yahoo | day partitions, one file per pull | append | `storage.reference` |
 | `macro_series` | FRED | day partitions, one file per pull | append | `storage.reference` |
+| `mispricings` | 0DTE watcher | day partitions, one file per flush | append | `storage.reference` |
 
 Day partitions are `year=Y/month=M/day=D/`; files are named `<HHMMSSffffff>-<random id>.parquet`
 and written to a temp name, then renamed, so a reader never sees half a file and two writers
@@ -117,11 +119,13 @@ Yields, expense ratios and returns are decimals; Yahoo's percent fields are conv
 | `etf_holdings` | `fund`, `kind` (`holding` or `sector`), `rank`, `key`, `name`, `weight` | 6 h | `fund`, `kind` |
 | `news` | `id`, `title`, `publisher`, `link`, `published`, `related`, `query` | 15 min | `id`, normalized title |
 | `econ_calendar` | `event`, `region`, `time`, `period`, `actual`, `expected`, `last`, `revised`, `key` | 6 h | `event`, `region`, `time` |
+| `earnings_calendar` | `symbol`, `company`, `market_cap`, `time` (UTC), `timing` (BMO, AMC, TNS), `eps_estimate`, `eps_actual`, `surprise` (decimal); US large caps from $20B, 7 days back to 21 ahead, OTC foreign lines dropped | 6 h | `symbol`, `time` |
 | `instruments` | `symbol`, `description`, `kind` (equity, index, future) | 1 day | `symbol` |
 | `fundamentals` | `symbol`, `name`, `quote_type`, `exchange`, `sector`, `industry`, `currency`, `price`, `prev_close`, `market_cap`, `enterprise_value`, `trailing_pe`, `forward_pe`, `trailing_eps`, `forward_eps`, `dividend_yield`, `beta`, `week52_low`, `week52_high`, margins (`gross_margin`, `operating_margin`, `profit_margin`), `roe`, `roa`, `debt_to_equity`, `free_cash_flow`, `ev_to_ebitda`, `price_to_sales`, `price_to_book`, `revenue_growth`, `earnings_growth`, analyst targets (`target_low`, `target_mean`, `target_median`, `target_high`), `recommendation`, `recommendation_mean`, `analysts`, `rec_strong_buy` to `rec_strong_sell`, `employees`, `website`, `summary` | 12 h | `symbol` |
 | `financials` | `symbol`, `statement` (income, balance, cashflow), `freq` (annual, quarterly), `period_end`, `item` (Yahoo's line item), `value` | 12 h | `symbol`, `statement`, `freq` |
 | `earnings` | `symbol`, `report_date`, `eps_estimate`, `eps_actual`, `surprise`; the next report is kept with a blank actual | 6 h | `symbol`, `report_date` |
 | `macro_series` | `series` (FRED id), `date`, `value` | 12 h | `series`, `date` |
+| `mispricings` | `symbol`, `expiry`, `rule`, `basis` (smile or no-arbitrage), `legs`, `first_seen`, `last_seen`, `scans`, `peak_edge`, `last_edge` (points), `quote`, `bound`; one row per confirmed mispricing once it closes (`collector.zero_dte`, formulas section 18) | written every 5 min in the session | none |
 
 Every row also carries `collected_at` and `source`. `debt_to_equity` is a ratio; other ratios,
 margins and growth rates are decimals. SEC filings on the Research page are fetched as links and
@@ -133,9 +137,12 @@ never stored.
 |---|---|
 | `watchlists.json` | per-user watchlists, at most 60 symbols each |
 | `alerts/state.json` | Screener alert history: when each hit last notified, each preset's last hit set |
+| `portfolios.json` | per-user position books for the Risk page, at most 500 positions each, `derive.portfolio.BOOK` columns; never an account number |
 
-Both are written whole through a temp file and a rename under an exclusive lock.
+All three are written whole through a temp file and a rename under an exclusive lock.
 
 *2026-10-07: market-data gateway; `option_chain` append-only with read-time dedup; `ohlcv` one file per series, locked.*
 *2026-10-08: `market_metrics` and `iv_term` from tastytrade; tastytrade chains stored.*
 *2026-10-08: rewritten to the implemented tables; planned tables that were never built removed.*
+*2026-10-12: `portfolios.json`, the Risk page's position books.*
+*2026-10-15: `mispricings`, the 0DTE watcher's closed mispricings.*

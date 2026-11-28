@@ -314,6 +314,54 @@ def _job(table: str, fetch, config: Config) -> pd.DataFrame:
         return pd.DataFrame()
 
 
+def refresh_many(
+    table: str,
+    key_col: str,
+    keys: list[str],
+    fetch_one,
+    *,
+    config: Config,
+    max_age: pd.Timedelta,
+    wait: float = 6.0,
+) -> pd.DataFrame:
+    """refresh_for over many keys: the latest stored rows of each in one read, a background
+    fetch for every key missing or stale, and one shared wait of at most `wait` seconds for
+    the missing ones. fetch_one(key) returns that key's normalized frame."""
+    from concurrent.futures import wait as wait_all
+
+    keys = list(dict.fromkeys(k for k in keys if k))
+    if not keys:
+        return pd.DataFrame()
+    marks = ", ".join("?" * len(keys))
+    try:
+        have = store.latest(
+            table, config, by=key_col, where=f"WHERE {key_col} IN ({marks})", params=keys
+        )
+    except Exception:
+        log.exception("could not read stored %s", table)
+        have = pd.DataFrame()
+    ages = (
+        have.groupby(key_col)["collected_at"].max() if not have.empty else pd.Series(dtype=object)
+    )
+    pending: dict[str, Future] = {}
+    if not ref.OFFLINE:
+        for key in keys:
+            if key in ages and _now() - pd.Timestamp(ages[key]) <= max_age:
+                continue
+            with _lock:
+                future = _inflight.get((table, key))
+                if future is None or future.done():
+                    future = _pool.submit(_job, table, lambda k=key: fetch_one(k), config)
+                    _inflight[(table, key)] = future
+            if key not in ages:
+                pending[key] = future
+    if pending:
+        done, _ = wait_all(pending.values(), timeout=wait)
+        fresh = [f.result() for f in done if f.exception() is None and not f.result().empty]
+        have = pd.concat([have, *fresh], ignore_index=True) if fresh else have
+    return have
+
+
 def refresh_for(
     table: str,
     key_col: str,

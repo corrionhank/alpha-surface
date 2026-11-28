@@ -4,15 +4,19 @@ the sign-in page uses it to send you on to the page a link asked for."""
 from __future__ import annotations
 
 APP = [
+    ("news", "News"),
     ("overview", "Dashboard"),
     ("option_chain", "Options"),
+    ("ndx_pricer", "NDX"),
+    ("zero_dte", "0DTE"),
     ("scanner", "Screener"),
     ("chart", "Charts"),
     ("research", "Research"),
     ("vol_surface", "Volatility"),
+    ("risk", "Risk"),
     ("docs_portal", "Docs"),
 ]
-DEFAULT = "overview"
+DEFAULT = "news"
 STEMS = {stem for stem, _ in APP}
 
 

@@ -12,11 +12,15 @@ Parquet for later study and backtests. It informs decisions; it never predicts, 
 
 | Page | What it does |
 |---|---|
-| Dashboard | Index and vol KPIs, SPY and QQQ charts, implied vs realized vol by name, VIX term curve, fund fundamentals, fear and greed, economic calendar and news |
+| News | The page the app opens to: market headlines (last 24 hours and the week before, marked by topic and ticker), the US economic calendar (upcoming and released) and large-cap earnings (upcoming and reported, tracked names marked, with IVx and IV rank) |
+| Dashboard | Index and vol KPIs, SPY and QQQ charts, implied vs realized vol by name, VIX term curve, fund fundamentals, fear and greed, upcoming economic calendar |
 | Options | Straddle board per expiry; for one contract: IV, Greeks, intrinsic and extrinsic, extrinsic per day, priced vs realized vol, seller yield and APY |
 | Screener | Scans many chains for eight setups (stale after a move, realized up and IV asleep, rich premium, cheap convexity, unusual activity, price spikes, open gaps, 0DTE), compares options with the underlying over simulated paths, and sends opt-in alerts |
 | Charts | Saved per-user watchlist, candlestick chart with live marks, key stats (ranges, volume, RV21, IVx, IV rank, earnings) |
+| NDX | Any NDX expiry, 0DTE included: every contract priced off the expiry's own fitted smile on the parity forward, fair value against bid and ask, Greeks in points and dollars, priced move against realized |
+| 0DTE | Today's NDX, SPX or XSP expiry re-priced every second in a background scan of the live feed; quotes off the fitted smile and broken no-arbitrage bounds (inverted and over-width verticals, negative butterflies, boxes off par) listed as they stand and logged when they go |
 | Volatility | Implied vol surface by log-moneyness and expiry, and the ATM term structure, solved from chain mids |
+| Risk | Position book (by hand, read-only tastytrade import, CSV) across stocks, options, futures, futures options and bonds: dollar Greeks by sector and asset class, risk profile and stress grid, VaR and expected shortfall from a historical replay, beta-neutral and minimum-variance hedges, upcoming earnings, dividends, expiries and macro releases against what each touches |
 | Research | Fundamentals: statements, valuation, earnings history, recent SEC filings with links. Economy: economic calendar, Treasury curve, FRED macro panel when `FRED_API_KEY` is set |
 | Docs | The formula sheet and the docs below, rendered in the app |
 
@@ -134,6 +138,7 @@ read-only by design: no code path places, cancels or changes an order.
 | [docs/formulas.md](docs/formulas.md) | Formula reference for every computed metric |
 | [docs/dashboard.md](docs/dashboard.md) | Dashboard page: data, KPIs, fear and greed lens |
 | [docs/scanner.md](docs/scanner.md) | Screener rules, thresholds, CLI and alerts |
+| [docs/risk.md](docs/risk.md) | Risk page: positions, imports, pricing inputs, panels, limits |
 | [docs/decisions.md](docs/decisions.md) | Architecture decisions and their dates |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
 | [TODO.md](TODO.md) | Open work, highest value first |

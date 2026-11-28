@@ -20,6 +20,7 @@ DOCS: list[tuple[str, str]] = [
     ("Formulas and metrics", "docs/formulas.md"),
     ("Dashboard", "docs/dashboard.md"),
     ("Screener", "docs/scanner.md"),
+    ("Risk", "docs/risk.md"),
     ("Architecture", "docs/architecture.md"),
     ("Data schema", "docs/schema.md"),
     ("Decisions", "docs/decisions.md"),

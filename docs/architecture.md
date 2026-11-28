@@ -27,10 +27,10 @@ provider APIs -> collector -> storage (Parquet + DuckDB) -> derive -> present
 | Package | Role |
 |---|---|
 | `alphasurface.config` | Settings and secrets: `.env`, `config/config.toml`, `ALPHASURFACE_DATA_DIR` |
-| `alphasurface.collector` | Providers and the gateway: `tasty` (session and streamer), `chains` (chain providers), `feed` (write-through gateway), `reference` (fund data, news, calendar), `scan` and `alerts` (Screener CLI), the collector CLIs |
+| `alphasurface.collector` | Providers and the gateway: `tasty` (session and streamer), `chains` (chain providers), `feed` (write-through gateway), `reference` (fund data, news, the economic and earnings calendars), `scan` and `alerts` (Screener CLI), the collector CLIs |
 | `alphasurface.storage` | `writer` (ohlcv series files, chain files), `reference` (append-only tables), `schema` (DuckDB views), `reader` |
-| `alphasurface.derive` | Black-Scholes and implied vol, contract metrics, expected move, market state and regime, IV panel, sentiment, fund metrics, scanner rules, simulation and the options-or-underlying comparison, pot odds |
-| `alphasurface.present` | Streamlit entry point, pages, theme, charts, market bar, data access with caching |
+| `alphasurface.derive` | Black-Scholes and implied vol, contract metrics, expected move, market state and regime, IV panel, sentiment, fund metrics, scanner rules, simulation and the options-or-underlying comparison, pot odds, portfolio risk and bond math |
+| `alphasurface.present` | Streamlit entry point, pages, theme, charts, market bar, data access with caching, watchlists and position books |
 
 ## Data flow
 
@@ -46,7 +46,7 @@ are never stored.
 - Chains: `feed.chain` calls the selected provider and appends to `option_chain`.
 - Metrics: `feed.metrics` pulls tastytrade market metrics and stores `market_metrics` and
   `iv_term`. The Dashboard repulls when its copy is older than 15 minutes.
-- Reference data: fund profiles, holdings, news and the calendar render from the latest stored
+- Reference data: fund profiles, holdings, news and the calendars render from the latest stored
   copy and refresh in a background thread when older than their window (`docs/dashboard.md`).
 - Schedules: the collectors also run on a timer (`deploy/`), so history accrues when the app is
   closed.
@@ -75,11 +75,12 @@ Tables and columns: `docs/schema.md`.
 - `ohlcv`: one file per series, `ohlcv/<interval>/<symbol>.parquet`, upserted under a file lock
   and replaced by an atomic rename.
 - `option_chain` and the reference tables (`market_metrics`, `iv_term`, `etf_profile`,
-  `etf_holdings`, `news`, `econ_calendar`): append-only, one new file per pull in a
-  `year=/month=/day=` partition, named by time and a random id. Writers never share a file;
-  duplicates from a retry are dropped at read time.
-- `data/watchlists.json` (per-user watchlists) and `data/alerts/state.json` (alert cooldowns):
-  small JSON files written whole through a temp file under an exclusive lock.
+  `etf_holdings`, `news`, `econ_calendar`, `earnings_calendar`): append-only, one new file per
+  pull in a `year=/month=/day=` partition, named by time and a random id. Writers never share a
+  file; duplicates from a retry are dropped at read time.
+- `data/watchlists.json` (per-user watchlists), `data/portfolios.json` (per-user position books)
+  and `data/alerts/state.json` (alert cooldowns): small JSON files written whole through a temp
+  file under an exclusive lock. Positions are never written to the market store.
 
 Footprint: a full SPY or QQQ expiry is about 25 KB per pull. The store grows by megabytes a week
 at the scheduled cadence.
@@ -105,17 +106,17 @@ at the scheduled cadence.
 
 ## Page layout
 
-- Signed out: the landing page and the mock sign-in. Signed in: top navigation with Dashboard,
-  Options, Screener, Charts, Volatility, Research and Docs. A page link while signed out goes
-  through sign-in with `?next=`.
+- Signed out: the landing page and the mock sign-in. Signed in: top navigation with News (the
+  page "/" opens to), Dashboard, Options, NDX, 0DTE, Screener, Charts, Research, Volatility,
+  Risk and Docs. A page link while signed out goes through sign-in with `?next=`.
 - Market bar, sticky under the nav on every page: index and vol tape, market status and data
   source, the Tools menu, the account menu.
 - Tools: option pricer (Black-Scholes price, Greeks, value vs spot) and pot odds (breakeven win
   rate against implied and realized probabilities), opened as dialogs from the Tools menu or from
   the selected contract on the Options page, prefilled from it.
 - Collapsible sidebar: page controls only (symbol, expiry, model inputs, filters).
-- Fixed rails, never collapsible: the Dashboard's feeds (fear and greed, calendar, news) and the
-  Charts watchlist.
+- Fixed rails, never collapsible: the Dashboard's feeds (fear and greed, the upcoming calendar)
+  and the Charts watchlist.
 - Panels: hairline cards with a header row (title left, as-of and tags right).
 
 ## Testing

@@ -56,3 +56,11 @@ def test_sessions_back_bounds_an_intraday_window():
     # Monday morning: five sessions back is the Monday before, not a weekend day.
     assert clock.sessions_back(1, at("2026-10-12 10:00")).tz_convert(ET) == at("2026-10-12 09:30")
     assert clock.sessions_back(5, at("2026-10-12 10:00")).tz_convert(ET) == at("2026-10-06 09:30")
+
+
+def test_sessions_between_counts_partial_days_and_skips_weekends():
+    assert clock.sessions_between(at("2026-10-15 12:45"), at("2026-10-15 16:00")) == 0.5
+    assert clock.sessions_between(at("2026-10-15 12:45"), at("2026-10-20 16:00")) == 3.5
+    assert clock.sessions_between(at("2026-10-16 16:00"), at("2026-10-19 09:30")) == 0.0
+    assert clock.sessions_between(at("2026-11-27 09:30"), at("2026-11-27 13:00")) == 1.0  # half day
+    assert clock.sessions_between(at("2026-10-15 16:00"), at("2026-10-15 12:00")) == 0.0

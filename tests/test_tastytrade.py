@@ -110,6 +110,7 @@ def test_chain_from_nested_and_stream(monkeypatch):
     assert df["underlying_prev"].iloc[0] == pytest.approx(99.0)
     assert df["change"].iloc[0] == pytest.approx(0.05)
     assert list(df.columns) == chains.CHAIN_COLUMNS + chains.EXTRA_COLUMNS
+    assert (df["settlement"] == "PM").all()
     assert chains.TastytradeChains().expirations("SPY") == ["2026-10-16"]
 
 

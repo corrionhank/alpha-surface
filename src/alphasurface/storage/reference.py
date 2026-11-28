@@ -1,5 +1,5 @@
-"""Reference data store: ETF profiles, holdings, news, the economic calendar, tastytrade
-market metrics and per-expiry IV, and instrument descriptions.
+"""Reference data store: ETF profiles, holdings, news, the economic and earnings calendars,
+tastytrade market metrics and per-expiry IV, and instrument descriptions.
 
 Same shape as the chain store: every fetch is its own new Parquet file inside a day partition,
 named by time and a random id, so concurrent writers (two sessions, a session and the CLI) never
@@ -29,7 +29,9 @@ TABLES = (
     "fundamentals",
     "financials",
     "earnings",
+    "earnings_calendar",
     "macro_series",
+    "mispricings",
 )
 
 

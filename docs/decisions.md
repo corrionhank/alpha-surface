@@ -88,6 +88,24 @@ Add an entry when a decision changes how data is collected, stored or shown.
   on the Options page, prefilled from it.
 - Date: 2026-10-08.
 
+## Positions stay out of the market store
+
+- Context: the Risk page needs the user's positions, which a tastytrade import can read.
+- Decision: positions are not market data. They live in the user's book (`data/portfolios.json`)
+  and nowhere else; the import is read-only, drops the account number, and is not offered on the
+  demo account. Prices and metrics fetched to value them go through the gateway as usual.
+- Date: 2026-10-12.
+
+## 0DTE watcher as a background thread
+
+- Context: a same-day expiry reprices by the second, and a mispricing that lasts a few seconds is
+  gone before a page refresh on demand would see it.
+- Decision: one daemon thread per app process (`collector.zero_dte`) re-prices today's NDX, SPX
+  or XSP chain every second from the streamer's live cache during the session, whichever page is
+  open, and keeps the open mispricings and a session log; the 0DTE page draws its state every 2
+  seconds. Closed mispricings are stored, chain pulls at most every 5 minutes as elsewhere.
+- Date: 2026-10-15.
+
 ## Open: historical options seed
 
 - Context: Databento offers a one-time historical OPRA pull on free credit. Broad pulls burn

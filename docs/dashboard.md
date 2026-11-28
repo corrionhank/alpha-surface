@@ -1,8 +1,9 @@
 # Dashboard
 
-The first page after sign-in (`alphasurface.present.overview`). Most critical numbers first,
-then charts, implied vol, fund data and the index table, with the feeds in a fixed right rail.
-Everything is context, not a forecast or a signal.
+The market page (`alphasurface.present.overview`). Most critical numbers first, then charts,
+implied vol, fund data and the index table, with fear and greed and the upcoming calendar in a
+fixed right rail. Headlines, past releases and earnings are on the News page, the first page
+after sign-in (below). Everything is context, not a forecast or a signal.
 
 ## Data
 
@@ -12,7 +13,7 @@ Everything is context, not a forecast or a signal.
 - Implied vs realized by name uses the latest stored `market_metrics`; when that copy is older
   than 15 minutes and credentials are set, the page pulls again through the gateway, which stores
   it, so page views add to the IV history.
-- Fund profiles, holdings, news and the calendar are write-through. The page shows the latest
+- Fund profiles, holdings, news and the calendars are write-through. The page shows the latest
   stored copy at once; when it is older than its window it refreshes in a background thread and the
   new copy appears on the next read. Only an empty store waits, up to 8 seconds, for the first
   fetch. A failed fetch or write is logged and never breaks the page.
@@ -23,6 +24,7 @@ Everything is context, not a forecast or a signal.
 | `etf_holdings` | `funds_data.top_holdings`, `sector_weightings` | 6 h |
 | `news` | `yf.Search` for S&P 500, Nasdaq 100, stock market, Federal Reserve; Finnhub general news if `[news] finnhub_api_key` is set | 15 min |
 | `econ_calendar` | `yf.Calendars` economic events, 3 days back to 10 ahead; FRED release dates only if Yahoo's calendar is unavailable | 6 h |
+| `earnings_calendar` | `yf.Calendars` earnings, US market cap from $20B, 7 days back to 21 ahead, up to 5 pages of 100 | 6 h |
 
 Columns and storage: `docs/schema.md`. `Ticker.news` returns nothing in yfinance 1.4.1, so news
 uses search.
@@ -96,12 +98,34 @@ equal weight:
 Bands: under 25 extreme fear, 25 to 45 fear, 45 to 55 neutral, 55 to 75 greed, 75 and up extreme
 greed. Status color only at the extremes and the fear and greed bands, always with the word.
 
-**Economic calendar.** US events, times Eastern, from two days back. Key releases (default view)
-match CPI, PPI, PCE, payrolls, claims, GDP, retail sales, ISM, FOMC, fed funds, JOLTS, sentiment
-and durable goods. The Research page's Economy tab carries the calendar too.
+**Economic calendar.** Upcoming US events from today, times Eastern, 14 rows. Key releases
+(default view) match CPI, PPI, PCE, payrolls, claims, GDP, retail sales, ISM, FOMC, fed funds,
+JOLTS, sentiment and durable goods. A link opens the News page; the Research page's Economy tab
+carries the calendar too.
 
-**Market news.** Last 48 hours across every stored pull, deduplicated by id and by normalized
-headline, newest first, linked to the source.
+## News page
+
+The first page after sign-in (`alphasurface.present.news`, panels in `present.feeds`). Marks:
+blue for tickers, tracked names and earnings stories; violet for rates stories and key releases;
+a blue rule and time on headlines under an hour old.
+
+**Market news.** Every stored pull, deduplicated by id and by normalized headline. Last 24 hours,
+newest first, up to 40; or earlier this week, by day, up to 15 a day. A headline's topic is Rates
+(the Federal Reserve query, or Fed, FOMC, Powell, rate cuts and hikes, Treasuries, yields,
+inflation, CPI, PCE in the title), else Earnings (earnings, results, guidance, EPS, revenue,
+profit), else none (`collector.reference.news_topic`). Related tickers in display spelling, up to 3.
+
+**Economic calendar.** Upcoming (from today, soonest first) or Released (before now, latest
+first, back to the stored window's 3 days), up to 40 rows, with actual in bold, forecast and
+prior. Key releases only by default.
+
+**Earnings calendar.** Yahoo's large caps plus every tracked name (the metrics universe and your
+watchlist), with tastytrade's next date for a tracked name Yahoo does not list
+(`derive.earnings`). Upcoming: today and the next 14 days. Reported: the 7 days before today,
+with estimate, actual and surprise. Each day shows its tracked names and the 8 largest others;
+tracked names carry IVx and IV rank. Timing: before the open or after the close, blank when Yahoo
+gives none.
 
 *2026-10-07: dashboard rebuilt: KPI band, SPY and QQQ charts, IV panel and term curve, fear and greed lens, fund cards, news, calendar.*
 *2026-10-08: implied vs realized by name from tastytrade metrics; feeds moved to a fixed right rail.*
+*2026-10-15: News page, the first page after sign-in: headlines past and latest, released and upcoming releases, earnings calendar; the Dashboard keeps the upcoming calendar. Wider page gutters.*

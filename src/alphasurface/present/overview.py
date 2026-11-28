@@ -4,9 +4,10 @@ Layout: a full-width KPI strip (index prices, implied vol and its changes, today
 regime, the fear and greed lens, implied minus realized). Below it a two-column grid: the main
 column holds SPY and QQQ charts, the implied vol panel and VIX term curve, the expected-move
 cone, fund fundamentals and holdings, and the watchlist; a sticky right rail holds the fear and
-greed meter, the economic calendar and the news feed, so context stays in view while you scroll.
+greed meter and the upcoming economic calendar, so context stays in view while you scroll.
+Headlines, past releases and earnings are on the News page (present.news).
 
-Market series come from the store. Fund data, news and the calendar come write-through from
+Market series come from the store. Fund data and the calendar come write-through from
 collector.reference: the page shows the latest stored copy at once and a stale copy refreshes
 in the background, so a slow provider never holds the page up. docs/dashboard.md.
 """
@@ -24,7 +25,7 @@ import streamlit as st
 from alphasurface.collector import reference as ref
 from alphasurface.derive import expected_move, funds, iv_panel, sentiment
 from alphasurface.derive import market_state as ms
-from alphasurface.present import data, market_charts, theme
+from alphasurface.present import data, feeds, market_charts, theme
 from alphasurface.present.charts import tradingview_html
 
 T = theme.TOKENS
@@ -51,18 +52,6 @@ st.markdown(
 .sublabel { font-size: 12px; font-weight: 600; color: var(--fg-muted); margin: 8px 0 0; }
 .sublabel span { font-weight: 400; color: var(--fg-subtle); }
 .card-sub { font-size: 12.5px; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
-.feed { font-size: 13px; }
-.feed-row { padding: 11px 0; border-top: 1px solid var(--line); }
-.feed-row:first-child { border-top: none; padding-top: 2px; }
-.feed-row a { color: var(--fg) !important; text-decoration: none; font-weight: 500; line-height: 1.4; }
-.feed-row a:hover { text-decoration: underline; }
-.feed-row .m { display: flex; gap: 10px; color: var(--fg-subtle); font-size: 11.5px; margin-top: 2px; }
-.cal-day { font-size: 11.5px; font-weight: 600; color: var(--fg-subtle); margin: 10px 0 2px; }
-.cal-day:first-child { margin-top: 2px; }
-.cal-row { display: grid; grid-template-columns: 2.9rem 1fr; gap: 10px; padding: 8px 0;
-  border-top: 1px solid var(--line); font-size: 12.5px; }
-.cal-row .t { color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
-.cal-row .n { display: block; font-variant-numeric: tabular-nums; color: var(--fg-subtle); font-size: 11.5px; }
 .ivr-wrap { font-size: 13px; font-variant-numeric: tabular-nums; }
 .ivr { display: grid; grid-template-columns: 4.5rem minmax(180px, 1fr) 4.5rem 4.5rem 4.5rem 8.5rem 6.5rem;
   align-items: center; column-gap: 16px; height: 40px; border-bottom: 1px solid var(--line); }
@@ -99,6 +88,7 @@ st.markdown(
 </style>""",
     unsafe_allow_html=True,
 )
+feeds.style()
 
 
 VOL = {
@@ -172,23 +162,12 @@ def closes(symbol: str, live: dict[str, dict]) -> pd.Series:
 @st.cache_data(ttl=60, show_spinner=False)
 def reference(table: str) -> ref.Fetched:
     """Latest stored copy, refreshing in the background when stale. Reads only; cheap."""
-    now = pd.Timestamp.now(tz="UTC")
     fetchers = {
         "etf_profile": (lambda: ref.fetch_profiles(["SPY", "QQQ"]), "symbol"),
         "etf_holdings": (lambda: ref.fetch_holdings(["SPY", "QQQ"]), "fund"),
-        "news": (lambda: ref.fetch_news(ref.NEWS_QUERIES), None),
-        "econ_calendar": (
-            lambda: ref.fetch_calendar(now - pd.Timedelta(days=3), now + pd.Timedelta(days=10)),
-            None,
-        ),
     }
     fetch, by = fetchers[table]
     return ref.refresh(table, fetch, config=data.config, by=by)
-
-
-@st.cache_data(ttl=60, show_spinner=False)
-def news_feed() -> pd.DataFrame:
-    return ref.news_history(data.config, hours=48)
 
 
 def chg(series: pd.Series, n: int) -> float:
@@ -710,83 +689,6 @@ with rail_col, theme.rail("feeds"):
             st.plotly_chart(
                 market_charts.score_history_chart(fg.history), width="stretch", config=NO_BAR
             )
-    news_state, cal = reference("news"), reference("econ_calendar")
     with theme.card("calendar"):
-        head("Economic calendar", asof_tag("Yahoo Finance", cal.asof))
-        events = cal.frame
-        if events.empty:
-            st.info("Calendar loading.")
-        else:
-            only_key = st.toggle("Key releases only", value=True)
-            us = events[events["region"] == "US"].copy()
-            if only_key:
-                us = us[us["key"].astype(bool)]
-            today = pd.Timestamp.now(tz=ET).normalize()
-            us["local"] = pd.to_datetime(us["time"], utc=True).dt.tz_convert(ET)
-            us = us[us["local"] >= today].sort_values("local")
-            if us.empty:
-                st.info("No US releases scheduled.")
-
-            def fmt(x: float) -> str:
-                return "" if x != x else f"{x:g}"
-
-            rows, day = [], None
-            for _, e in us.head(14).iterrows():
-                d = e["local"].normalize()
-                if d != day:
-                    label = (
-                        "Today"
-                        if d == today
-                        else "Tomorrow"
-                        if d == today + pd.Timedelta(days=1)
-                        else f"{d:%a %b %-d}"
-                    )
-                    rows.append(f'<div class="cal-day">{label}</div>')
-                    day = d
-                nums = [
-                    f"{k} {fmt(e[col])}"
-                    for k, col in (("act", "actual"), ("exp", "expected"), ("prior", "last"))
-                    if fmt(e[col])
-                ]
-                key = theme.badge_html("key", None) if e["key"] and not only_key else ""
-                label = "" if pd.isna(e["period"]) else str(e["period"]).strip()
-                period = (
-                    f" ({escape(label)})" if label and label.lower() not in ("nan", "none") else ""
-                )
-                rows.append(
-                    f'<div class="cal-row"><span class="t">{e["local"]:%H:%M}</span>'
-                    f"<span>{escape(str(e['event']))}{period} {key}"
-                    f'<span class="n">{", ".join(nums)}</span></span></div>'
-                )
-            html("".join(rows))
-        html(
-            '<a class="more-link" href="/research?tab=economy" target="_self">Full calendar and rates</a>'
-        )
-
-    with theme.card("news"):
-        feed = news_feed()
-        head("Market news", asof_tag("Yahoo Finance", news_state.asof))
-        if feed.empty:
-            st.info("Headlines loading.")
-        else:
-            now = pd.Timestamp.now(tz="UTC")
-
-            def ago(ts: pd.Timestamp) -> str:
-                mins = int((now - ts).total_seconds() // 60)
-                if mins < 60:
-                    return f"{max(mins, 0)}m ago"
-                return f"{mins // 60}h ago" if mins < 1440 else f"{ts.tz_convert(ET):%b %-d}"
-
-            rows = []
-            for _, n in feed.head(20).iterrows():
-                tickers = [
-                    t for t in str(n.get("related", "")).split(",") if t and not t.startswith("^")
-                ][:2]
-                tick = f"<span>{escape(', '.join(tickers))}</span>" if tickers else ""
-                rows.append(
-                    f'<div class="feed-row"><a href="{escape(str(n["link"]))}" target="_blank" '
-                    f'rel="noopener">{escape(str(n["title"]))}</a>'
-                    f'<div class="m"><span>{ago(pd.Timestamp(n["published"]))}</span>'
-                    f"<span>{escape(str(n['publisher']))}</span>{tick}</div></div>"
-                )
-            html(f'<div class="feed">{"".join(rows)}</div>')
+        feeds.econ_panel("db_econ", compact=True)
+        feeds.more_link("Headlines, past releases and earnings")

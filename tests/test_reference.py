@@ -126,3 +126,36 @@ def test_failed_fetch_falls_back_to_stored(cfg, monkeypatch):
 
     out = ref.refresh("news", broken, config=cfg)
     assert out.origin == "stale" and list(out.frame["id"]) == ["old"]
+
+
+def test_normalize_earnings_calendar_drops_otc_lines_and_sorts():
+    raw = pd.DataFrame(
+        {
+            "Symbol": ["MSFT", "BACHF", "TSLA", "GOOGL"],
+            "Company": ["Microsoft", "Bank of China", "Tesla", "Alphabet"],
+            "Marketcap": [4.0e12, 2.4e11, 1.2e12, 4.2e12],
+            "Event Start Date": pd.to_datetime(
+                ["2026-10-28 20:00", "2026-10-28 20:00", "2026-10-21 20:00", "2026-10-28 20:00"],
+                utc=True,
+            ),
+            "Timing": ["AMC", "TNS", "AMC", None],
+            "EPS Estimate": [4.72, 0.19, 0.55, 3.0],
+            "Reported EPS": [None, None, 0.62, None],
+            "Surprise(%)": [None, None, 12.7, None],
+        }
+    ).set_index("Symbol")
+    out = ref.normalize_earnings_calendar(raw, NOW)
+    assert list(out["symbol"]) == ["TSLA", "GOOGL", "MSFT"]  # by date, then largest first
+    assert out.loc[0, "surprise"] == pytest.approx(0.127)
+    assert list(out["timing"]) == ["AMC", "", "AMC"]
+    assert list(out.columns) == ref.EARNINGS_COLUMNS
+    assert ref.normalize_earnings_calendar(pd.DataFrame(), NOW).empty
+
+
+def test_news_topic_marks_rates_then_earnings():
+    assert ref.news_topic("Powell signals patience on cuts") == "Rates"
+    assert ref.news_topic("Treasury yields climb before CPI") == "Rates"
+    assert ref.news_topic("Netflix earnings top estimates") == "Earnings"
+    assert ref.news_topic("Anything at all", "Federal Reserve") == "Rates"
+    assert ref.news_topic("Stocks drift higher at the open") == ""
+    assert ref.news_topic("FedEx shares slide") == ""

@@ -8,6 +8,32 @@ Open work lives in [TODO.md](TODO.md).
 
 ### Added
 
+- 0DTE page: today's NDX, SPX or XSP expiry re-priced every second off its fitted smile by a
+  background watcher reading the live quote feed, during the session and whichever page is open.
+  Mispricings against the smile (bid over fair, ask under fair) and against no-arbitrage bounds
+  (inverted and over-width verticals, negative butterflies, boxes off par) listed after two scans
+  in a row with how long each has stood, outlined on the board, and moved to a session log and the
+  `mispricings` table when they go. Formulas section 18.
+- News page, the first page after sign-in: headlines for the last 24 hours or by day over the
+  week before, the US economic calendar upcoming or released, and a large-cap earnings calendar
+  (Yahoo, stored as `earnings_calendar`) upcoming or reported, with tracked names, IVx and IV
+  rank. Headlines are marked by topic (rates in violet, earnings in blue), ticker and freshness.
+- NDX page: any NDX expiry, same-day included, priced off its own SVI smile fitted to the
+  out-of-the-money mids, Black-76 on the parity forward with time to the minute against the AM or
+  PM settlement. Fair value against bid and ask per contract (rich, cheap, in line), Greeks in
+  points and dollars, and the priced straddle against the same straddle at realized vol.
+  Formulas section 17.
+- Chains from tastytrade carry their settlement (AM or PM), so the surface times AM-only expiries
+  to the open.
+- Risk page: a position book per user across stocks and ETFs, equity and index options, futures,
+  futures options and bonds, added by hand, imported read-only from tastytrade, or loaded from a
+  CSV. Dollar Greeks, SPY-weighted delta and DV01; exposure by sector (funds and index futures
+  looked through), asset class, instrument, underlying or expiry; a risk profile and stress grid
+  over priced SPY moves and IV shifts; VaR and expected shortfall from replaying today's book over
+  two years of windows; beta-neutral and minimum-variance hedges; earnings, ex-dividend dates,
+  expiries and key releases against what each touches. `docs/risk.md`, formulas section 16.
+- Futures roots for micros, Treasuries, energy, metals, grains, currencies and crypto in
+  `alphasurface.symbols`.
 - Options: a Strikes control (10, 20 or 40 each side of the money, or all) beside the expiry.
 - `TODO.md`: open work by priority, with what needs a go-ahead.
 - Options: deep in-the-money contracts whose price does not solve for an IV (a wide quote under
@@ -21,6 +47,8 @@ Open work lives in [TODO.md](TODO.md).
 
 ### Changed
 
+- Dashboard: the rail keeps fear and greed and the upcoming calendar; news moved to the News
+  page. Wider page gutters on wide screens.
 - Options: Full screen now lifts the whole chain panel over the page, with its header, expiry
   picker and every strike, instead of Streamlit's table fullscreen, which showed the same few
   rows alone on a blank screen.

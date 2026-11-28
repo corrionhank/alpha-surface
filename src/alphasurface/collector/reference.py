@@ -1,4 +1,5 @@
-"""Reference data, fetched write-through: ETF profiles, top holdings, news, economic calendar.
+"""Reference data, fetched write-through: ETF profiles, top holdings, news, the economic and
+earnings calendars.
 
 provider -> fetch -> {returned to the page for analysis now, appended to the store for later}
 
@@ -9,7 +10,7 @@ fetch. A failed fetch or write is logged and the page carries on with what it ha
 
 Sources (yfinance 1.4): Ticker.info and Ticker.funds_data for fund profiles and holdings;
 yf.Search for news (Ticker.news returns nothing in this version); yf.Calendars for the economic
-calendar. Finnhub general news joins only when FINNHUB_API_KEY is set, and FRED release dates
+and earnings calendars. Finnhub general news joins only when FINNHUB_API_KEY is set, and FRED release dates
 stand in for the calendar only if yf.Calendars is unavailable and FRED_API_KEY is set.
 """
 
@@ -35,6 +36,7 @@ MAX_AGE = {  # freshness window per table before a background refresh starts
     "etf_holdings": pd.Timedelta(hours=6),
     "news": pd.Timedelta(minutes=15),
     "econ_calendar": pd.Timedelta(hours=6),
+    "earnings_calendar": pd.Timedelta(hours=6),
 }
 
 # Events a derivatives desk plans around, matched case-insensitively from the start of a word.
@@ -44,6 +46,41 @@ KEY_EVENTS = re.compile(
     r"ISM|FOMC|fed funds|rate decision|JOLTS|U Mich|michigan|consumer sentiment|durable)",
     re.I,
 )
+
+# Headline topics, first match wins: rates (the Fed, yields, inflation prints) then earnings.
+NEWS_TOPICS = (
+    (
+        "Rates",
+        re.compile(
+            r"\b(?:Fed\b|FOMC|Powell|Federal Reserve|rate cuts?|rate hikes?|interest rates?|"
+            r"Treasur|yields?\b|inflation|CPI\b|PCE\b)",
+            re.I,
+        ),
+    ),
+    (
+        "Earnings",
+        re.compile(
+            r"\b(?:earnings|quarterly results|results\b|guidance|EPS\b|revenue|profit)", re.I
+        ),
+    ),
+)
+
+# Yahoo's earnings calendar lists over-the-counter lines of foreign companies (BACHF, SSNLF)
+# beside their primary listing; five letters ending in F or Y is that OTC suffix.
+OTC_FOREIGN = re.compile(r"^[A-Z]{4}[FY]$")
+EARNINGS_MIN_CAP = 20e9  # large caps: the reports that move the indices and their vol
+EARNINGS_COLUMNS = [
+    "collected_at",
+    "source",
+    "symbol",
+    "company",
+    "market_cap",
+    "time",
+    "timing",
+    "eps_estimate",
+    "eps_actual",
+    "surprise",
+]
 
 
 @dataclass
@@ -211,6 +248,13 @@ def dedupe_news(df: pd.DataFrame) -> pd.DataFrame:
     return df.drop(columns="_norm").reset_index(drop=True)
 
 
+def news_topic(title: str, query: str = "") -> str:
+    """The topic a headline is marked with on the page, or "" for general market news."""
+    if query == "Federal Reserve":
+        return "Rates"
+    return next((name for name, pattern in NEWS_TOPICS if pattern.search(title or "")), "")
+
+
 def normalize_calendar(
     raw: pd.DataFrame, now: pd.Timestamp, source: str = "yfinance"
 ) -> pd.DataFrame:
@@ -269,6 +313,60 @@ def normalize_calendar(
         .sort_values("time")
         .reset_index(drop=True)
     )
+
+
+def normalize_earnings_calendar(
+    raw: pd.DataFrame, now: pd.Timestamp, source: str = "yfinance"
+) -> pd.DataFrame:
+    """yf.Calendars earnings -> one row per report, times UTC, surprise a decimal, OTC foreign
+    lines dropped, in date order and largest first within a date."""
+    if raw is None or raw.empty:
+        return pd.DataFrame(columns=EARNINGS_COLUMNS)
+    df = raw.reset_index().rename(
+        columns={
+            "Symbol": "symbol",
+            "Company": "company",
+            "Marketcap": "market_cap",
+            "Event Start Date": "time",
+            "Timing": "timing",
+            "EPS Estimate": "eps_estimate",
+            "Reported EPS": "eps_actual",
+            "Surprise(%)": "surprise",
+        }
+    )
+    df["symbol"] = df["symbol"].astype(str).str.strip().str.upper()
+    df = df[~df["symbol"].str.match(OTC_FOREIGN)].copy()
+    for col in ("market_cap", "eps_estimate", "eps_actual", "surprise"):
+        df[col] = pd.to_numeric(df.get(col), errors="coerce")
+    df["surprise"] = df["surprise"] / 100
+    df["time"] = pd.to_datetime(df["time"], utc=True)
+    df["timing"] = (
+        df.get("timing", pd.Series("", index=df.index)).fillna("").astype(str).str.upper()
+    )
+    df["collected_at"], df["source"] = now, source
+    return (
+        df[EARNINGS_COLUMNS]
+        .drop_duplicates(["symbol", "time"])
+        .sort_values(["time", "market_cap"], ascending=[True, False])
+        .reset_index(drop=True)
+    )
+
+
+def fetch_earnings_calendar(
+    start: pd.Timestamp, end: pd.Timestamp, min_cap: float = EARNINGS_MIN_CAP, pages: int = 5
+) -> pd.DataFrame:
+    import yfinance as yf
+
+    cal = yf.Calendars(start=start.strftime("%Y-%m-%d"), end=end.strftime("%Y-%m-%d"))
+    frames = []
+    for page in range(pages):  # 100 reports a page
+        ev = cal.get_earnings_calendar(
+            market_cap=min_cap, filter_most_active=False, limit=100, offset=page * 100, force=True
+        )
+        frames.append(ev)
+        if len(ev) < 100:
+            break
+    return normalize_earnings_calendar(pd.concat(frames) if frames else pd.DataFrame(), _now())
 
 
 def fetch_calendar(start: pd.Timestamp, end: pd.Timestamp, pages: int = 15) -> pd.DataFrame:

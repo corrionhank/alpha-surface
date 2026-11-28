@@ -99,6 +99,20 @@ def last_close(now: pd.Timestamp | None = None, market: str = "equity") -> pd.Ti
     return closed.iloc[-1].tz_convert(NY).normalize()
 
 
+def sessions_between(start: pd.Timestamp, end: pd.Timestamp, market: str = "equity") -> float:
+    """Regular sessions between two instants, a partial one counted by the share of it inside:
+    1.0 from 09:30 to 16:00, 0.5 from midday to the close, 0 over a weekend."""
+    s, e = _utc(start), _utc(end)
+    if e <= s:
+        return 0.0
+    years = range(s.tz_convert(NY).year, e.tz_convert(NY).year + 1)
+    sched = pd.concat([_schedule(market, y) for y in years])
+    sched = sched[~sched.index.duplicated()]
+    opens, closes = sched["market_open"], sched["market_close"]
+    inside = (closes.clip(upper=e) - opens.clip(lower=s)).dt.total_seconds().clip(lower=0)
+    return float((inside / (closes - opens).dt.total_seconds()).sum())
+
+
 def minutes_to_close(now: pd.Timestamp | None = None, market: str = "equity") -> float:
     """Regular-session minutes left today: the whole session before the open (210 on a half
     day), what is left during it, 0 after the close or on a day with no session."""

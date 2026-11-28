@@ -43,6 +43,7 @@ EXTRA_COLUMNS = [
     "underlying_prev",  # the underlying's prior session close
     "change",  # the option's last print minus its prior close, as the vendor reports it
     "last_trade",  # when the option last traded, UTC
+    "settlement",  # AM or PM, when the provider knows it; derive.vol_surface times expiry by it
 ]
 
 
@@ -126,6 +127,7 @@ class YFinanceChains:
                             "last_trade": pd.to_datetime(side["lastTradeDate"], utc=True)
                             if "lastTradeDate" in side
                             else pd.NaT,
+                            "settlement": None,
                         }
                     )
                 )
@@ -202,9 +204,11 @@ class TastytradeChains:
 
         contracts = []  # (expiry, strike, kind, streamer symbol)
         today = pd.Timestamp.now(tz="America/New_York").date()
+        settles = {}
         for expiry in wanted:
             # SPX-style roots list the same date twice (AM and PM settled); keep PM when both exist.
             entries = sorted(listed[expiry], key=lambda e: e.settlement_type != "PM")
+            settles[expiry] = entries[0].settlement_type
             band = self.band((pd.Timestamp(expiry).date() - today).days)
             for s in entries[0].strikes:
                 k = float(s.strike_price)
@@ -247,6 +251,7 @@ class TastytradeChains:
                     "last_trade": pd.to_datetime(q["last_time"], unit="ms", utc=True)
                     if q["last_time"]
                     else pd.NaT,
+                    "settlement": settles[expiry],
                 }
             )
         cols = CHAIN_COLUMNS + EXTRA_COLUMNS

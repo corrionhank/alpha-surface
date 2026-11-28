@@ -99,10 +99,13 @@ def settlement_time(expiry: str, settlement: str = "PM") -> pd.Timestamp:
     return pd.Timestamp(f"{expiry} {hhmm}").tz_localize(ET).tz_convert("UTC")
 
 
-def tenor_years(expiry: str, now: pd.Timestamp, settlement: str = "PM") -> float:
-    """Years from now to settlement, floored at T_MIN."""
+def tenor_years(
+    expiry: str, now: pd.Timestamp, settlement: str = "PM", floor: float = T_MIN
+) -> float:
+    """Years from now to settlement, floored at `floor` (an hour unless a caller prices the last
+    hour of a same-day expiry itself)."""
     seconds = (settlement_time(expiry, settlement) - _utc(now)).total_seconds()
-    return max(seconds / (365 * 86400), T_MIN)
+    return max(seconds / (365 * 86400), floor)
 
 
 def mid_price(chain: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
@@ -128,13 +131,14 @@ def build(
     min_open_interest: float = 0.0,
     moneyness: tuple[float, float] = (0.5, 1.5),
     min_points: int = 4,
+    t_min: float = T_MIN,
 ) -> pd.DataFrame:
     """Tidy surface: one row per surviving contract, with its own Black-76 implied vol.
 
     `rate` discounts and turns parity into a forward; `div` is used only for the fallback forward
     when no strike has both sides quoted. `settlement` is "PM", "AM" or a map of expiry to either;
-    a chain with a `settlement` column overrides both. `moneyness` bounds K / F. The result's
-    attrs carry `quoted` (rows in) and `kept` (rows out).
+    a chain with a `settlement` column overrides both. `moneyness` bounds K / F. `t_min` floors
+    the tenor. The result's attrs carry `quoted` (rows in) and `kept` (rows out).
     """
     if chain.empty:
         out = pd.DataFrame(columns=SURFACE_COLUMNS)
@@ -152,7 +156,7 @@ def build(
             kind_of_settle = settlement.get(expiry, "PM")
         else:
             kind_of_settle = settlement
-        T = tenor_years(str(expiry), now, kind_of_settle)
+        T = tenor_years(str(expiry), now, kind_of_settle, t_min)
         F = parity_forward(board, rate, T)
         source = "parity"
         if F != F or F <= 0:  # NaN: no strike quoted on both sides

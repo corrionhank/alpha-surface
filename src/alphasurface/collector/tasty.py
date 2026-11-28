@@ -202,6 +202,23 @@ def search(phrase: str) -> list[tuple[str, str]]:
     return [(r.symbol, r.description) for r in c.run(c.call(symbol_search, phrase))]
 
 
+def positions() -> list:
+    """Open positions in every account this login can see, with marks. Read-only. Each comes
+    back carrying its account number; callers keep instrument fields only (present.book)."""
+    from tastytrade import Account
+
+    c = client()
+
+    async def fetch(session):
+        accounts = await Account.get(session)
+        found = []
+        for account in accounts if isinstance(accounts, list) else [accounts]:
+            found += await account.get_positions(session, include_marks=True)
+        return found
+
+    return c.run(c.call(fetch))
+
+
 def equity_description(symbol: str) -> str:
     from tastytrade.instruments import Equity
 

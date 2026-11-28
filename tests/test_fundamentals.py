@@ -281,6 +281,26 @@ def test_refresh_for_first_fetch_waits_and_offline_never_fetches(cfg, monkeypatc
     assert none.origin == "none" and none.frame.empty
 
 
+def test_refresh_many_reads_once_and_fetches_only_the_missing(cfg, monkeypatch):
+    monkeypatch.setattr(fa, "_now", lambda: NOW)
+    store.append(_snap("HAVE"), "fundamentals", cfg)
+    asked = []
+
+    def fetch(sym):
+        asked.append(sym)
+        return _snap(sym)
+
+    got = fa.refresh_many(
+        "fundamentals", "symbol", ["HAVE", "NEW"], fetch, config=cfg, max_age=pd.Timedelta(hours=12)
+    )
+    assert asked == ["NEW"] and set(got["symbol"]) == {"HAVE", "NEW"}
+    monkeypatch.setattr(ref, "OFFLINE", True)
+    offline = fa.refresh_many(
+        "fundamentals", "symbol", ["GONE"], fetch, config=cfg, max_age=pd.Timedelta(hours=12)
+    )
+    assert asked == ["NEW"] and offline.empty
+
+
 def test_fred_observations_and_macro_without_key(cfg):
     df = econ.normalize_observations(
         "UNRATE",

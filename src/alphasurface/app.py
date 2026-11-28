@@ -25,8 +25,8 @@ theme.apply()
 
 signed_in = auth.user() is not None
 
-# Page scripts resolve relative to this file's directory (routes.page). The overview owns "/"
-# once signed in; before that the landing page does.
+# Page scripts resolve relative to this file's directory (routes.page). The default page (News)
+# owns "/" once signed in; before that the landing page does.
 app = [
     st.Page(routes.page(stem), title=title, default=signed_in and stem == routes.DEFAULT)
     for stem, title in routes.APP

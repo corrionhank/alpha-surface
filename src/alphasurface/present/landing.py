@@ -82,6 +82,14 @@ icon, MARK, ARROW = theme.icon, theme.MARK, theme.ARROW
 # (page stem, icon paths, title, description). Every page the product has, in nav order.
 SOLUTIONS = [
     (
+        "news",
+        '<path d="M4 5h13v14H6a2 2 0 0 1-2-2V5Z"/><path d="M17 9h3v8a2 2 0 0 1-2 2"/>'
+        '<path d="M8 9h5M8 13h5M8 17h3"/>',
+        "News",
+        "Market headlines, the economic calendar and large-cap earnings, upcoming and already "
+        "out, marked by topic.",
+    ),
+    (
         "overview",
         '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
         "Dashboard",
