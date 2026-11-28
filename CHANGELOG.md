@@ -47,6 +47,11 @@ Open work lives in [TODO.md](TODO.md).
 
 ### Changed
 
+- Docker: the dashboard publishes on `${BIND_IP:-127.0.0.1}:${ALPHASURFACE_PORT:-8100}` instead of
+  `0.0.0.0:8501`, joins the external `hub` network, and keeps its data in `${DATA_DIR:-./data}/app`
+  (move existing Docker data from `./data`). The compose file is now `compose.yaml` and the image
+  builds in two stages.
+
 - Dashboard: the rail keeps fear and greed and the upcoming calendar; news moved to the News
   page. Wider page gutters on wide screens.
 - Options: Full screen now lifts the whole chain panel over the page, with its header, expiry
