@@ -7,7 +7,7 @@ APP   := src/alphasurface/app.py
 ARGS  ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help install install-locked lock lint format typecheck test cov check run collect \
+.PHONY: help install install-locked lock lint format typecheck test cov smoke check run collect \
         collect-bars scan study docker-build docker-run clean
 
 help:  ## List targets
@@ -41,6 +41,11 @@ test:  ## Test suite
 
 cov:  ## Tests with coverage; fails under the floor in pyproject.toml
 	$(PY) -m pytest -q --cov --cov-report=term --cov-report=xml $(ARGS)
+
+smoke:  ## What CI runs: a lint for code that cannot run, then the core tests (no page tests)
+	$(PY) -m ruff check --select E9,F63,F7,F82 src tests
+	$(PY) -m pytest -q tests/test_black_scholes.py tests/test_option_metrics.py \
+		tests/test_expected_move.py tests/test_storage.py tests/test_config.py $(ARGS)
 
 check: lint test  ## Lint and tests, then the type check (reported, not enforced yet)
 	-$(MAKE) --no-print-directory typecheck

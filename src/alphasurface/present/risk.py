@@ -1041,7 +1041,11 @@ def option_hedge_panel(
         beta_usd = v["beta_usd"].sum()
         live = data.quote(und)
         spot = live["last"] if live else last_close(hist, und)[0]
-        if not ok(spot) or abs(beta_usd) < 100 or not ok(sd):
+        if not ok(spot) or not ok(sd):
+            head_row("Option hedges", "", "ohedge", [1])
+            empty(f"Needs a price and implied vol for {und} to size a hedge.")
+            return
+        if abs(beta_usd) < 100:
             head_row("Option hedges", "", "ohedge", [1])
             empty("No net beta-weighted exposure to protect.")
             return

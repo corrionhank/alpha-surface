@@ -43,8 +43,13 @@ def test_empty_book_then_sample():
 
     at.selectbox(key="rk_bench").set_value("QQQ").run()
     assert not at.exception and "beta-weighted to QQQ" in _text(at)
-    at.segmented_control(key="rk_otenor").set_value("3M").run()
-    assert not at.exception
+    # The option hedge is sized off the benchmark's stored price and implied vol. On an empty store
+    # (CI) the card says so instead of drawing its controls.
+    if any(c.key == "rk_otenor" for c in at.segmented_control):
+        at.segmented_control(key="rk_otenor").set_value("3M").run()
+        assert not at.exception
+    else:
+        assert "Needs a price and implied vol for QQQ to size a hedge." in _text(at)
 
     at.segmented_control(key="rk_group").set_value("Asset class").run()
     assert not at.exception and "Fixed income" in _text(at)

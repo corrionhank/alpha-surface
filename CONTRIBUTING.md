@@ -6,6 +6,7 @@
 python -m venv .venv && source .venv/bin/activate
 make install          # editable install with dev tools, then the pre-commit hooks
 make check            # lint, type check, tests
+make smoke            # what CI runs: a lint for code that cannot run, then the core tests
 ```
 
 `make install-locked` installs the exact versions CI uses from `requirements-dev.lock`.
