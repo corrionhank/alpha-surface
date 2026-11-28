@@ -233,3 +233,20 @@ config/config.toml
 
 # Study output: regenerate with `python -m studies.protective_puts`
 studies/**/figures/
+
+# Secrets, environments, build output, model weights and local databases
+.env.*
+!.env.example
+*.pem
+*.key
+node_modules/
+*.pt
+*.pth
+*.onnx
+*.ckpt
+*.safetensors
+*.h5
+*.db
+*.sqlite
+*.sqlite3
+.DS_Store
