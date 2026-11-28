@@ -15,7 +15,7 @@ error naming the missing variables.
 ## Docker
 
 ```bash
-docker compose up -d                                        # dashboard on :8501, data in ./data
+docker compose up -d                                        # dashboard on 127.0.0.1:8100, data in ./data/app
 docker compose run --rm app python -m alphasurface.collector.tastytrade_collector
 ```
 

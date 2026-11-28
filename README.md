@@ -88,13 +88,61 @@ CI runs lint, a type check, the tests on Python 3.11 and 3.13 with a coverage fl
 dependency audit and a secret scan on every push and pull request. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Deployment
+## Running with Docker
 
-The image `ghcr.io/corrionhank/alpha-surface` is published from main.
+One service, `app`: the Streamlit dashboard. The collectors ship in the same image and run on
+demand with `docker compose run --rm app python -m alphasurface.collector.tastytrade_collector`.
+
+| Service | Container port | Published on | Data |
+| --- | --- | --- | --- |
+| `app` | 8501 | `${BIND_IP:-127.0.0.1}:${ALPHASURFACE_PORT:-8100}` | `${DATA_DIR:-./data}/app` mounted at `/data` |
+
+The port is never published on 0.0.0.0, because Docker bypasses ufw. The service also joins the
+external `hub` network so a reverse proxy can reach it. It restarts unless stopped, and the image's
+healthcheck polls `/_stcore/health`.
+
+**Environment** (`.env`, copied from `.env.example`; it stays gitignored):
+
+- `TASTYTRADE_CLIENT_SECRET`, `TASTYTRADE_REFRESH_TOKEN`, `TASTYTRADE_SANDBOX`: tastytrade OAuth.
+- `FINNHUB_API_KEY`, `FRED_API_KEY`: optional news and calendar sources.
+- `BIND_IP`: the IP to publish on. `127.0.0.1` locally, the Tailscale IP on the server.
+- `ALPHASURFACE_PORT`: host port, in this repo's range of 8100-8109. Default 8100.
+- `DATA_DIR`: host folder for persistent data. Default `./data`, so the container's data lands in
+  `./data/app`. If you ran the earlier compose file, which mounted `./data` itself, move those
+  files into `./data/app` or set `DATA_DIR` to match.
+
+**Run locally**
 
 ```bash
-docker compose up -d
+cp .env.example .env            # then fill in the tastytrade values
+docker network create hub       # once per machine
+docker compose up -d --build
+open http://127.0.0.1:8100
 ```
+
+**Deploy on the server**
+
+```bash
+sudo mkdir -p /srv/hub-data/alpha-surface/app
+sudo chown -R 1000:1000 /srv/hub-data/alpha-surface   # the container runs as uid 1000
+# in .env: BIND_IP=<the server's Tailscale IP>, DATA_DIR=/srv/hub-data/alpha-surface
+docker network create hub 2>/dev/null || true
+docker compose up -d --build    # or: docker compose pull && docker compose up -d
+```
+
+**Build for amd64 from an Apple Silicon Mac.** Nothing pins a platform, so a plain build targets
+the machine it runs on. To build the server's architecture on the Mac:
+
+```bash
+DOCKER_DEFAULT_PLATFORM=linux/amd64 docker compose build
+# or a single image
+docker buildx build --platform linux/amd64 -t ghcr.io/corrionhank/alpha-surface:latest --load .
+```
+
+## Deployment
+
+The image `ghcr.io/corrionhank/alpha-surface` is published from main. See
+[Running with Docker](#running-with-docker).
 
 Scheduled collection (launchd on macOS, systemd on Linux, or Docker) is in
 [deploy/README.md](deploy/README.md).

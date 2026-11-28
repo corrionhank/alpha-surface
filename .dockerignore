@@ -20,3 +20,4 @@ studies
 tests
 .claude
 *.egg-info
+**/node_modules
