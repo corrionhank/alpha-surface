@@ -3,7 +3,7 @@
 # never baked in. compose.yaml runs the image twice: the app (default command) and the collector.
 
 # Dashboard stage: the React app, built with Vite from the lockfile.
-FROM node:24-slim AS web
+FROM node:26-slim AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
