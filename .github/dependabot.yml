@@ -1,4 +1,4 @@
-# Weekly update PRs. CI (secret scan, smoke tests, image start) runs on each before anything merges.
+# Weekly update PRs. CI (tests, audit, image build) runs on each before anything merges.
 version: 2
 updates:
   - package-ecosystem: pip
@@ -9,6 +9,15 @@ updates:
     groups:
       dev-tools:
         patterns: ["pytest*", "ruff", "mypy", "pre-commit"]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      build-tools:
+        patterns: ["vite", "vitest", "@vitejs/*", "typescript", "@types/*"]
 
   - package-ecosystem: github-actions
     directory: /

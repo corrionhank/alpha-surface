@@ -1,0 +1,3 @@
+# Test fixture, not a credential: a lone JWT header ({"alg":"EdDSA"}) used as a malformed token.
+# The line now carries gitleaks:allow; this covers the commit that added it before the marker.
+858f75ef8b87ec2a63f2fbdb8198ee591eacc1d1:tests/test_tastytrade.py:generic-api-key:140

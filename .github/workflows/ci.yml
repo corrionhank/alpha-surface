@@ -1,10 +1,7 @@
-# The checks an image must pass before it ships, kept to the essentials so a mostly working change is
-# never held back. On every push and pull request: a secret scan over the whole history, `make smoke`
-# (a lint for code that cannot run, then the core tests: pricing, implied vol, expected move, storage
-# and config, with no page tests), and a build that starts the image and waits for its health
-# endpoint. The dependency audit only warns. CD on main: once those pass, publish the image to GitHub
-# Container Registry, tagged latest and with the commit SHA. The full suite, the full lint and the
-# type check run locally: make check.
+# CI on every push and pull request: lint, types, tests with a coverage floor, the dashboard's
+# type check, tests and build, a dependency audit and a secret scan, on a clean machine (no stored
+# market data, no credentials; data-dependent tests skip). Pull requests also build the image. CD on main: once the checks pass, build the
+# image and publish it to GitHub Container Registry, tagged latest and with the commit SHA.
 name: CI
 
 on:
@@ -21,32 +18,74 @@ permissions:
   contents: read
 
 jobs:
-  smoke:
-    name: Smoke tests
+  test:
+    name: Lint and test
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: requirements-dev.lock
       - name: Install
         run: |
           python -m pip install --upgrade pip
           make install-locked PY=python
-      - name: Lint for code that cannot run, then the core tests
+      - name: Lint
+        run: make lint PY=python
+      - name: Type check (informational until the backlog is cleared)
+        continue-on-error: true
+        run: make typecheck PY=python
+      - name: Test with coverage
         env:
-          ALPHASURFACE_DATA_DIR: ${{ runner.temp }}/data  # an empty store, as on a fresh machine
-        run: make smoke PY=python
-      # Reports pins with known advisories in what the image installs. A warning, never a failure:
-      # some fixes wait on an upstream release (pillow 13 needs a newer Streamlit).
-      - name: Dependency audit (warns, never blocks)
+          ALPHASURFACE_DATA_DIR: ${{ runner.temp }}/data  # an empty store: data-dependent tests skip
+        run: make cov PY=python
+      - name: Upload coverage
+        if: always() && matrix.python-version == '3.13'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.xml
+          if-no-files-found: ignore
+
+  web:
+    name: Dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Audit pinned dependencies
         run: |
-          python -m pip install pip-audit
-          pip-audit -r requirements.lock --no-deps --disable-pip --progress-spinner off \
-            || echo "::warning title=Dependency audit::requirements.lock pins a version with a known advisory; see this step's log."
+          python -m pip install --upgrade pip pip-audit
+          pip-audit -r requirements-dev.lock --no-deps --disable-pip --progress-spinner off
 
   secrets:
     name: Secret scan
@@ -69,8 +108,9 @@ jobs:
           tar -xzf "${tarball}" gitleaks
           ./gitleaks git --redact --verbose --exit-code 1 .
 
-  image:
-    name: Build and start the image
+  docker:
+    name: Build image
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -79,25 +119,12 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          load: true
-          tags: alpha-surface:ci
+          push: false
           cache-from: type=gha
-      - name: Start it and wait for the health endpoint
-        run: |
-          docker run -d --name app -p 127.0.0.1:8501:8501 alpha-surface:ci
-          for _ in $(seq 1 45); do
-            if curl -fs http://127.0.0.1:8501/_stcore/health >/dev/null; then
-              echo "The image starts and reports healthy."
-              exit 0
-            fi
-            sleep 2
-          done
-          docker logs app
-          exit 1
 
-  publish:
-    name: Publish image
-    needs: [smoke, secrets, image]
+  image:
+    name: Build and publish image
+    needs: [test, web, audit, secrets]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30

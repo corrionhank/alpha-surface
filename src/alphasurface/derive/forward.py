@@ -19,6 +19,27 @@ from scipy.stats import norm
 from alphasurface.derive.black_scholes import price
 from alphasurface.derive.implied_vol import implied_vol
 
+ET = "America/New_York"
+SETTLE = {"PM": "16:00", "AM": "09:30"}
+T_MIN = 1 / (365 * 24)  # an hour, in years
+
+
+def settlement_time(expiry: str, settlement: str = "PM") -> pd.Timestamp:
+    """When an expiry settles, as a UTC instant: 16:00 ET for PM-settled, 09:30 for AM."""
+    hhmm = SETTLE.get(str(settlement).upper(), SETTLE["PM"])
+    return pd.Timestamp(f"{expiry} {hhmm}").tz_localize(ET).tz_convert("UTC")
+
+
+def tenor_years(
+    expiry: str, now: pd.Timestamp, settlement: str = "PM", floor: float = T_MIN
+) -> float:
+    """Years from now to settlement, floored at `floor` (an hour) so a same-day expiry cannot
+    blow up. A naive `now` is taken as UTC."""
+    t = pd.Timestamp(now)
+    t = t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+    seconds = (settlement_time(expiry, settlement) - t).total_seconds()
+    return max(seconds / (365 * 86400), floor)
+
 
 def two_sided(frame: pd.DataFrame) -> pd.Series:
     """A real market: a positive bid and an ask above it."""
@@ -63,3 +84,32 @@ def forward_delta(F: float, K: float, T: float, sigma: float, kind: str) -> floa
         return math.nan
     d1 = (math.log(F / K) + 0.5 * sigma * sigma * T) / (sigma * math.sqrt(T))
     return float(norm.cdf(d1)) if kind == "call" else float(norm.cdf(d1) - 1.0)
+
+
+def black76_iv_many(
+    prices: np.ndarray, F: float, K: np.ndarray, T: float, r: float, calls: np.ndarray
+) -> np.ndarray:
+    """black76_iv for a whole expiry at once: bisection on arrays, 60 halvings of the same
+    (1e-4, 5) bracket, NaN where the price sits outside the no-arbitrage bounds. A chain of a
+    thousand contracts solves in milliseconds rather than a second."""
+    from scipy.special import ndtr
+
+    p, K, calls = np.asarray(prices, float), np.asarray(K, float), np.asarray(calls, bool)
+    disc = math.exp(-r * T)
+    intrinsic = disc * np.where(calls, np.maximum(F - K, 0), np.maximum(K - F, 0))
+    upper = disc * np.where(calls, F, K)
+    valid = (p > intrinsic + 1e-10) & (p < upper - 1e-10) & (K > 0) & (T > 0)
+    lo, hi = np.full(p.shape, 1e-4), np.full(p.shape, 5.0)
+    root = math.sqrt(T)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            d1 = (np.log(F / K) + 0.5 * mid * mid * T) / (mid * root)
+            d2 = d1 - mid * root
+            call = disc * (F * ndtr(d1) - K * ndtr(d2))
+            value = np.where(calls, call, call - disc * (F - K))  # put by parity
+            high = value > p
+            hi, lo = np.where(high, mid, hi), np.where(high, lo, mid)
+    out = (lo + hi) / 2
+    out[~valid | (out >= 5.0 - 1e-6) | (out <= 1e-4 + 1e-6)] = np.nan
+    return out

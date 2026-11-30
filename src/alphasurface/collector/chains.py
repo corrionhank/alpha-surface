@@ -176,33 +176,36 @@ class TastytradeChains:
     def quote(self, symbol: str) -> tuple[float, float]:
         """Mid of a two-sided market (last trade, then the session close, as fallbacks) and the
         prior session's close."""
-        from alphasurface.collector import tasty
-        from alphasurface.symbols import to_streamer
+        from alphasurface.collector import live, tasty
+        from alphasurface.config import load_config
+        from alphasurface.symbols import to_streamer, to_tasty
 
+        if not tasty.streaming_allowed():  # the recorder's minute snapshot
+            row = live.underlyings(load_config()).get(to_tasty(symbol))
+            if not row:
+                return math.nan, math.nan
+            return float(row["mark"]), float(row.get("prev_close", math.nan))
         streamer = to_streamer(symbol)
         row = tasty.stream_quotes([streamer]).get(streamer) if streamer else None
         if row is None:
             return math.nan, math.nan
         return tasty.mark(row), row["prev_close"]
 
-    def chain(self, symbol: str, expirations: list[str] | None = None) -> pd.DataFrame:
+    def contracts(
+        self, symbol: str, expirations: list[str] | None, spot: float, banded: bool = True
+    ) -> tuple[list[tuple[str, float, str, str]], dict[str, str]]:
+        """(expiry, strike, kind, streamer symbol) for every listed contract of these expiries
+        (the nearest 8 when None) within band() of spot, or every strike with banded=False; and
+        each expiry's settlement. Definitions only, from the nested chain cached an hour."""
         from alphasurface.collector import tasty
-        from alphasurface.symbols import display, to_tasty
+        from alphasurface.symbols import to_tasty
 
-        chains = tasty.nested_chain(to_tasty(symbol))
-        spot, prev = self.quote(symbol)
-        if not spot == spot or spot <= 0:
-            raise ChainUnavailable(
-                f"No live price for {display(symbol)}, so no strikes to pick. "
-                "The feed may be down; try again shortly."
-            )
         listed: dict[str, list] = {}
-        for c in chains:
+        for c in tasty.nested_chain(to_tasty(symbol)):
             for e in c.expirations:
                 listed.setdefault(e.expiration_date.isoformat(), []).append(e)
         wanted = [e for e in (expirations or sorted(listed)[:8]) if e in listed]
-
-        contracts = []  # (expiry, strike, kind, streamer symbol)
+        contracts = []
         today = pd.Timestamp.now(tz="America/New_York").date()
         settles = {}
         for expiry in wanted:
@@ -212,23 +215,63 @@ class TastytradeChains:
             band = self.band((pd.Timestamp(expiry).date() - today).days)
             for s in entries[0].strikes:
                 k = float(s.strike_price)
-                if abs(k / spot - 1) > band:
+                if banded and abs(k / spot - 1) > band:
                     continue
                 contracts += [
                     (expiry, k, "call", s.call_streamer_symbol),
                     (expiry, k, "put", s.put_streamer_symbol),
                 ]
+        return contracts, settles
+
+    def chain(self, symbol: str, expirations: list[str] | None = None) -> pd.DataFrame:
+        from alphasurface.collector import live, tasty
+        from alphasurface.config import load_config
+        from alphasurface.symbols import display, to_tasty
+
+        if not tasty.streaming_allowed():  # the recorder's latest minute of every contract
+            frame = live.chain(load_config(), to_tasty(symbol), expirations)
+            if frame.empty:
+                raise ChainUnavailable(
+                    f"No live chain for {display(symbol)}: chains come from the recorder during "
+                    "the session."
+                )
+            return frame.drop(columns=["iv"], errors="ignore")
+        spot, prev = self.quote(symbol)
+        if not spot == spot or spot <= 0:
+            raise ChainUnavailable(
+                f"No live price for {display(symbol)}, so no strikes to pick. "
+                "The feed may be down; try again shortly."
+            )
+        contracts, settles = self.contracts(symbol, expirations, spot)
         if not contracts:
             return _empty()
+        return self.quote_contracts(
+            symbol, [(e, k, kind, sym, settles[e]) for e, k, kind, sym in contracts], spot, prev
+        )
 
+    def quote_contracts(
+        self,
+        symbol: str,
+        contracts: list[tuple],
+        spot: float,
+        prev: float,
+        wait: float = 4.0,
+    ) -> pd.DataFrame:
+        """Quotes for these (expiry, strike, kind, streamer symbol, settlement) contracts as
+        chain rows; the close snapshot walks every listed contract through here. Contracts
+        still silent after the first wait get a second one."""
+        from alphasurface.collector import tasty
+
+        if not contracts:
+            return _empty()
         symbols = [c[3] for c in contracts]
-        quotes = tasty.stream_quotes(symbols, wait=4.0)
+        quotes = tasty.stream_quotes(symbols, wait=wait)
         missing = [sym for sym in symbols if sym not in quotes]
         if missing:  # slow first quotes on a wide board: one more, shorter wait for the rest
             quotes |= tasty.stream_quotes(missing, wait=3.0, retry_missing=True)
         now = datetime.now(UTC)
         rows = []
-        for expiry, k, kind, sym in contracts:
+        for expiry, k, kind, sym, settlement in contracts:
             q = quotes.get(sym)
             if q is None:
                 continue
@@ -251,7 +294,7 @@ class TastytradeChains:
                     "last_trade": pd.to_datetime(q["last_time"], unit="ms", utc=True)
                     if q["last_time"]
                     else pd.NaT,
-                    "settlement": settles[expiry],
+                    "settlement": settlement or None,
                 }
             )
         cols = CHAIN_COLUMNS + EXTRA_COLUMNS

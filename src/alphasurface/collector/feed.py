@@ -108,12 +108,13 @@ def metrics(
     symbols: list[str], *, config: Config | None = None, store: bool = True
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """tastytrade market metrics (per symbol) and per-expiry IV (per symbol and expiry),
-    returned now and appended to market_metrics and iv_term. Symbols in tastytrade spelling."""
+    returned now and appended to market_metrics and iv_term, with every field tastytrade sent in
+    market_metrics.raw. Symbols in tastytrade spelling; one it has no metrics for is absent."""
     from alphasurface.collector import tasty
     from alphasurface.collector.tastytrade_collector import metrics_frames
     from alphasurface.storage import reference
 
-    frame, term = metrics_frames(tasty.metrics(symbols), pd.Timestamp.now(tz="UTC"))
+    frame, term = metrics_frames(tasty.metrics_raw(symbols), pd.Timestamp.now(tz="UTC"))
     if store:
         config = config or load_config()
         for table, df in (("market_metrics", frame), ("iv_term", term)):
@@ -207,17 +208,15 @@ def risk_free_rate(*, config: Config | None = None, conn=None) -> tuple[float, s
 
 
 def dividend_yield(symbol: str, *, config: Config | None = None, conn=None) -> float:
-    """Annual dividend yield as a decimal from tastytrade metrics, 0.0 when unknown. The
-    reported yield's units are checked against the dividend per share over the last close."""
+    """Annual dividend yield as a decimal from tastytrade metrics, 0.0 when unknown.
+    tastytrade reports it as a decimal (SPY 0.0105 on 2026-11-29); a value of 0.25 or more is
+    read as percent. The dividend per share is not a check: it is per payment, quarterly for
+    most names and monthly for TLT, so dividing it by the price understates the yield."""
     config = config or load_config()
     df = latest_metrics([symbol], config=config, max_age=pd.Timedelta(days=1))
     if df.empty or "dividend_yield" not in df:
         return 0.0
-    row = df.iloc[0]
-    rate = row.get("dividend_rate_per_share", math.nan)
-    spot = _stored_close(symbol, config, conn)
-    ref = rate / spot if rate == rate and spot == spot and spot > 0 else math.nan
-    y = as_fraction(row["dividend_yield"], ref)
+    y = as_fraction(df.iloc[0]["dividend_yield"])
     return y if y == y and y >= 0 else 0.0
 
 
@@ -415,10 +414,26 @@ def quotes(symbols: list[str]) -> dict[str, dict]:
     """Live mark, prior close, bid and ask per symbol from the tastytrade streamer, in one call,
     keyed as given. Empty without credentials or when the feed is down; a symbol the streamer
     does not carry is simply missing. Any spelling works: ^VIX, SPX, /ES (front month)."""
-    from alphasurface.collector import tasty
+    from alphasurface.collector import live, tasty
 
     if not tasty.ready() or not symbols:
         return {}
+    if not tasty.streaming_allowed():  # the recorder's minute snapshot stands in
+        snap = live.underlyings(load_config())
+        out = {}
+        for sym in symbols:
+            row = snap.get(to_tasty(sym))
+            if row and row.get("mark") == row.get("mark"):
+                out[sym] = {
+                    "last": row["mark"],
+                    "prev": row.get("prev_close", math.nan),
+                    "close": row.get("day_close", math.nan),
+                    "bid": row.get("bid", math.nan),
+                    "ask": row.get("ask", math.nan),
+                    "at": pd.Timestamp(row["at"]),
+                    "source": "recorder, minute snapshot",
+                }
+        return out
     wanted = {sym: to_streamer(sym) for sym in symbols}
     streamers = [s for s in wanted.values() if s]
     if not streamers:

@@ -22,22 +22,27 @@ class Tastytrade:
     sandbox: bool = False
 
     @property
+    def problem(self) -> str:
+        """Why these credentials cannot sign in, checked without calling tastytrade; "" if none.
+        A refresh token is a JWT, three dot-separated parts. One without dots is usually a
+        paste cut short at the first dot, which tastytrade answers with "Invalid JWT"."""
+        if not (self.client_secret and self.refresh_token):
+            return "set TASTYTRADE_CLIENT_SECRET and TASTYTRADE_REFRESH_TOKEN in .env"
+        parts = self.refresh_token.split(".")
+        if len(parts) != 3 or not all(parts):
+            return (
+                "TASTYTRADE_REFRESH_TOKEN is incomplete: a refresh token has three parts "
+                f"separated by dots, this one has {len(parts)}. Copy the whole token again "
+                "from my.tastytrade.com (Manage, My Profile, API, Create Grant)."
+            )
+        return ""
+
+    @property
     def ready(self) -> bool:
-        return bool(self.client_secret and self.refresh_token)
+        return not self.problem
 
     def __repr__(self) -> str:  # never print the secrets, even in a traceback
         return f"Tastytrade(ready={self.ready}, sandbox={self.sandbox})"
-
-
-@dataclass(frozen=True)
-class ApiKeys:
-    """Optional keys for secondary sources. Empty means the source is skipped."""
-
-    finnhub: str = ""
-    fred: str = ""
-
-    def __repr__(self) -> str:
-        return f"ApiKeys(finnhub={bool(self.finnhub)}, fred={bool(self.fred)})"
 
 
 @dataclass(frozen=True)
@@ -46,7 +51,8 @@ class Config:
     symbols: dict = field(default_factory=dict)
     db_file: str = "market.duckdb"
     tastytrade: Tastytrade = field(default_factory=Tastytrade)
-    keys: ApiKeys = field(default_factory=ApiKeys)
+    collector: dict = field(default_factory=dict)  # [collector] in config.toml
+    collection: dict = field(default_factory=dict)  # config/universe.yaml, when there is one
 
     @property
     def parquet_dir(self) -> Path:
@@ -131,6 +137,16 @@ def _tastytrade() -> Tastytrade:
     )
 
 
+def _read_yaml(path: Path) -> dict:
+    """The collection universe and its settings; empty when the file is absent."""
+    if not path.is_file():
+        return {}
+    import yaml
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return data if isinstance(data, dict) else {}
+
+
 def load_config() -> Config:
     load_dotenv(REPO_ROOT / ".env", override=False)
     cfg = _read_toml(CONFIG_DIR / "config.toml")
@@ -144,5 +160,6 @@ def load_config() -> Config:
         symbols=_read_toml(CONFIG_DIR / "symbols.toml"),
         db_file=storage.get("db_file", "market.duckdb"),
         tastytrade=_tastytrade(),
-        keys=ApiKeys(finnhub=_env("FINNHUB_API_KEY"), fred=_env("FRED_API_KEY")),
+        collector=cfg.get("collector", {}),
+        collection=_read_yaml(CONFIG_DIR / "universe.yaml"),
     )

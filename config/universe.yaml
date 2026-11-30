@@ -1,0 +1,239 @@
+# Market data warehouse universe
+# 74 instruments: 20 indexes and ETFs, 31 tier 1 stocks, 20 tier 2 stocks, 3 futures
+# Each instrument belongs to exactly one collection profile.
+#
+# The owner's list, 2026-11-28; it replaces the top 100 S&P 500 and top 50 Nasdaq-100 holdings.
+# Trimmed by the owner on 2026-11-29 to fit the recorder's streaming budget, counting every
+# feed of every contract as a subscription (docs/universe.md): option data for 18 names, every
+# listed contract within two years streamed minute by minute (SPY and QQQ with quote ticks);
+# the rest keep price data only.
+# The collector (collector.service), the recorder (collector.recorder) and the Inventory page
+# read this file; edit it and restart the collector and recorder, no rebuild. Readable version:
+# docs/universe.md. What tastytrade serves and its limits: docs/probe-results.md.
+# tastytrade's API terms, section 8(3): the agreement "does not permit for subscribing to large
+# cross-sections of the market for data collection purposes". Where this list stands against
+# that is tastytrade's to say; it is collected by the owner's choice.
+as_of: "2026-11-28"
+
+profiles:
+
+  # Every contract with option data streams the same way, so the minute data is the same for
+  # every strike and expiration: quotes only (one DXLink subscription a contract, which is what
+  # lets every listed contract within two years fit), with implied vol and Greeks solved from
+  # the quotes' mid, one model for all. Trades come as 1-minute candles each night; open
+  # interest from the daily candles. (The owner, 2026-11-29. Until then banded_1m and narrow_1m
+  # streamed only strikes within 2.1 and 1.1 std dev, out to 60 and 30 days.)
+
+  # Collected for EVERY instrument, in addition to its profile (every_instrument below):
+  #   - Underlying candles: 1m, 5m, 15m, 30m, 1h, 1d. Nightly forward,
+  #     backfilled to the maximum tastytrade allows (daily capped at 30 years).
+  #     Stop storing 5m to 1h once local aggregation from 1m is verified.
+  #   - Market metrics nightly: every field tastytrade returns
+  #     (IV rank, IV percentile, IV index, liquidity, earnings date, etc.)
+  #   - Instrument metadata: daily snapshot.
+  #   - Universe membership: daily record.
+
+  full_ticks:
+    description: Every listed contract streamed all session, one-minute rows and raw quote ticks
+    intraday_options:
+      session: "09:20-16:20 ET"
+      contracts: all listed strikes and expirations
+      feeds: [quote]            # bid, ask and sizes; IV and Greeks solved from them
+      one_minute_rows: true     # bid, ask, sizes, OI, IV, delta, gamma, theta, vega, underlying price, source event times
+      raw_ticks: true           # every Quote event
+    eod_full_chain_snapshot: true   # 15:50 ET, every listed contract
+    option_contracts_metadata: daily
+    option_candles: nightly         # 1d and 1m candles of every listed contract
+
+  chain_1m:
+    description: Every listed contract streamed all session, one-minute rows
+    intraday_options:
+      session: "09:20-16:20 ET"
+      contracts: all listed strikes and expirations
+      feeds: [quote]
+      one_minute_rows: true
+      raw_ticks: false
+    eod_full_chain_snapshot: true
+    option_contracts_metadata: daily
+    option_candles: nightly
+
+  index_only:
+    description: Index values only, no options
+    intraday_options: null
+    eod_full_chain_snapshot: false
+    option_candles: false
+
+  underlying_only:
+    description: Price data only (candles, metrics, metadata); no option data
+    intraday_options: null
+    eod_full_chain_snapshot: false
+    option_candles: false
+
+  futures_1m:
+    description: Minute futures data across the nearly 24-hour session, every listed contract, no options
+    session: "Sun 18:00 ET to Fri 17:00 ET, daily break 17:00-18:00 ET"
+    contracts: all listed      # store each contract separately; build continuous series at query time
+    candles: [1m, 1d]          # 1m OHLCV, volume and open interest where provided, collected after each session closes
+    collection_time: "17:15 ET"  # nightly job covering the session that just ended
+    backfill: maximum available per contract
+    contract_metadata: daily   # expiration, multiplier, tick size, first notice and last trade dates
+    intraday_options: null
+    eod_full_chain_snapshot: false
+    option_candles: false
+
+# What every instrument gets on top of its profile, as the collector reads it.
+every_instrument:
+  underlying_candles: [1m, 5m, 15m, 30m, 1h, 1d]
+  daily_years: 30
+  market_metrics: nightly
+  instrument_metadata: daily
+  universe_membership: daily
+
+# Option data of every kind stops at this many days to expiration: no contract expiring later
+# is listed, streamed, snapshotted or backfilled (the owner, 2026-11-29: "hard limit at 2 years
+# out, nothing past that"). A contract is picked up once it comes within the limit, and its
+# daily candles from its listing are fetched then.
+options:
+  max_days_to_expiry: 730
+
+instruments:
+
+  # ---------- Indexes and ETFs (20) ----------
+  broad_market:
+    - { symbol: SPX,   type: index, profile: index_only }
+    - { symbol: NDX,   type: index, profile: index_only }
+    - { symbol: SPY,   type: etf,   profile: full_ticks }
+    - { symbol: QQQ,   type: etf,   profile: full_ticks }
+    - { symbol: IWM,   type: etf,   profile: underlying_only }
+  volatility:
+    - { symbol: VIX,   type: index, profile: index_only }
+    - { symbol: VIX9D, type: index, profile: index_only }
+    - { symbol: VIX3M, type: index, profile: index_only }
+    - { symbol: VVIX,  type: index, profile: index_only }
+  rates_credit_commodities:
+    - { symbol: TLT,   type: etf,   profile: chain_1m }
+    - { symbol: HYG,   type: etf,   profile: underlying_only }
+    - { symbol: GLD,   type: etf,   profile: chain_1m }
+    - { symbol: SLV,   type: etf,   profile: underlying_only }
+    - { symbol: USO,   type: etf,   profile: chain_1m }
+  sectors:
+    - { symbol: XLF,   type: etf,   profile: underlying_only }
+    - { symbol: XLE,   type: etf,   profile: underlying_only }
+    - { symbol: XLK,   type: etf,   profile: underlying_only }
+    - { symbol: SMH,   type: etf,   profile: chain_1m }
+    - { symbol: XLV,   type: etf,   profile: underlying_only }
+    - { symbol: XLI,   type: etf,   profile: underlying_only }
+
+  # ---------- Tier 1 stocks (31) ----------
+  # options_rank = rank in 2026 YTD average daily options volume (CBOE group, as of 2026-08-28)
+  mega_cap_platforms:
+    - { symbol: AAPL,  profile: chain_1m, options_rank: 3 }
+    - { symbol: AMZN,  profile: chain_1m, options_rank: 4 }
+    - { symbol: META,  profile: chain_1m, options_rank: 9 }
+    - { symbol: NFLX,  profile: underlying_only, options_rank: 12 }
+    - { symbol: GOOGL, profile: chain_1m, options_rank: 13 }
+    - { symbol: TSLA,  profile: chain_1m, options_rank: 2 }
+  semiconductors:
+    - { symbol: NVDA,  profile: chain_1m, options_rank: 1 }
+    - { symbol: INTC,  profile: underlying_only, options_rank: 6 }
+    - { symbol: MU,    profile: chain_1m, options_rank: 7 }
+    - { symbol: AMD,   profile: underlying_only, options_rank: 11 }
+    - { symbol: AVGO,  profile: underlying_only, options_rank: 20 }
+    - { symbol: MRVL,  profile: underlying_only, options_rank: 32 }
+  software_and_data:
+    - { symbol: MSFT,  profile: chain_1m, options_rank: 5 }
+    - { symbol: PLTR,  profile: chain_1m, options_rank: 8 }
+    - { symbol: ORCL,  profile: underlying_only, options_rank: 19 }
+    - { symbol: NOW,   profile: underlying_only, options_rank: 37 }
+    - { symbol: CRM,   profile: underlying_only, options_rank: 64 }
+  crypto_and_fintech:
+    - { symbol: MSTR,  profile: chain_1m, options_rank: 10 }
+    - { symbol: HOOD,  profile: underlying_only, options_rank: 21, note: confirm top-100 S&P 500 by market cap }
+    - { symbol: COIN,  profile: underlying_only, options_rank: 23, note: confirm top-100 S&P 500 by market cap }
+    - { symbol: PYPL,  profile: underlying_only, options_rank: 50 }
+  banks:
+    - { symbol: BAC,   profile: underlying_only, options_rank: 38 }
+    - { symbol: JPM,   profile: underlying_only, options_rank: 80 }
+  health_care:
+    - { symbol: PFE,   profile: underlying_only, options_rank: 48 }
+    - { symbol: UNH,   profile: underlying_only, options_rank: 56 }
+    - { symbol: LLY,   profile: underlying_only, options_rank: 138 }
+  energy:
+    - { symbol: XOM,   profile: underlying_only, options_rank: 60 }
+  consumer:
+    - { symbol: WMT,   profile: chain_1m, options_rank: 43 }
+    - { symbol: COST,  profile: underlying_only, options_rank: 132 }
+  industrials_and_transport:
+    - { symbol: BA,    profile: underlying_only, options_rank: 69 }
+    - { symbol: UBER,  profile: underlying_only, options_rank: 63 }
+
+  # ---------- Tier 2 stocks (20) ----------
+  ai_infrastructure_and_semis:
+    - { symbol: SMCI,  profile: underlying_only, options_rank: 14 }
+    - { symbol: NBIS,  profile: underlying_only, options_rank: 25 }
+    - { symbol: CRWV,  profile: underlying_only, options_rank: 26 }
+    - { symbol: TSM,   profile: underlying_only, options_rank: 28 }
+    - { symbol: SNDK,  profile: underlying_only, options_rank: 31 }
+    - { symbol: AI,    profile: underlying_only, options_rank: 47 }
+  space_drones_defense:
+    - { symbol: SPCX,  profile: chain_1m, options_rank: 18 }
+    - { symbol: ONDS,  profile: underlying_only, options_rank: 27 }
+  crypto:
+    - { symbol: MARA,  profile: underlying_only, options_rank: 16 }
+  consumer_and_autos:
+    - { symbol: NKE,   profile: underlying_only, options_rank: 44 }
+    - { symbol: F,     profile: underlying_only, options_rank: 45 }
+    - { symbol: RIVN,  profile: underlying_only, options_rank: 41 }
+    - { symbol: GME,   profile: underlying_only, options_rank: 33 }
+  fintech_health_other:
+    - { symbol: SOFI,  profile: underlying_only, options_rank: 15 }
+    - { symbol: HIMS,  profile: underlying_only, options_rank: 35 }
+    - { symbol: MRNA,  profile: underlying_only, options_rank: 42 }
+    - { symbol: OPEN,  profile: underlying_only, options_rank: 40 }
+    - { symbol: NOK,   profile: underlying_only, options_rank: 22 }
+    - { symbol: BABA,  profile: underlying_only, options_rank: 30 }
+    - { symbol: AAL,   profile: underlying_only, options_rank: 49 }
+
+  # ---------- Futures (3), all futures_1m ----------
+  # Confirm in the probe that the tastytrade account can stream CME (ES, NQ) and Cboe Futures (VX) data.
+  # Confirmed 2026-11-28: all three list and serve candles (docs/probe-results.md).
+  futures:
+    - { symbol: /ES, type: future, profile: futures_1m, description: "E-mini S&P 500, quarterly contracts" }
+    - { symbol: /NQ, type: future, profile: futures_1m, description: "E-mini Nasdaq-100, quarterly contracts" }
+    - { symbol: /VX, type: future, profile: futures_1m, description: "VIX futures, monthly contracts (full term structure)" }
+
+# Not collected yet (deferred until there's a research need):
+#   futures RTY, YM, ZT, ZN, ZB, CL, NG, GC, SI, 6E, 6J; options on futures; BTC, ETH
+deferred: [/RTY, /YM, /ZT, /ZN, /ZB, /CL, /NG, /GC, /SI, /6E, /6J, options on futures, BTC, ETH]
+
+# How the collector paces all of this. These are this repository's settings, not part of the
+# universe; config/config.example.toml documents every key and its default.
+collector:
+  schedule:
+    eod_at: "15:50"              # the close snapshot walks every listed contract from here
+    metrics_at: "16:30"          # market metrics, nightly
+    metrics_minutes: 0           # and not through the session (the dashboard pulls its own)
+    futures_at: "17:15"          # futures contracts and their candles, after the session
+    subscriptions_per_minute: 9000  # the collector's own DXLink session; DXLink allows 10,000
+  backfill:
+    option_intervals: ["1d", "1m"]  # option candles, nightly: daily, and 1-minute trade bars
+    banded: false                # every listed contract of every root, not a band around spot
+    option_topup_sessions: 1     # every contract, every night
+    contracts_per_day: 200000    # every listed contract within two years at 1d and 1m (92,342 on 2026-11-30)
+  recorder:
+    sessions: 4                  # DXLink allows 5 per login: the dashboard holds one, the collector none in the session
+    subscriptions_per_session: 24000  # DXLink allows 25,000
+    # How the 25,000 counts. "event": each (symbol, event type) is one, 6,000 contracts a
+    # session at four event types. "symbol": each symbol is one, 24,000 contracts a session.
+    # Measured 2026-11-28: one session held 26,000 (symbol, event type) pairs without an error,
+    # more than the "event" reading allows; a session of 96,000 pairs was not tested. Stays at
+    # "event", known to be safe, until tastytrade confirms (docs/probe-results.md).
+    count: event
+    changes_per_minute: 9000     # across the recorder's sessions; DXLink allows 10,000
+    reserve: 0.02                # room kept for contracts listed during the day
+    recompute_minutes: 30
+    flush_minutes: 5
+    # Who gets the streaming budget first if it ever runs short: every name's contracts near the
+    # money and expiring soonest (this band), then the rest, farthest expiries last.
+    core_band: { std_devs: 2.1, max_dte: 60, min_strikes_each_side: 10 }
+    order: [full_ticks_core, chain_1m_core, full_ticks_rest, chain_1m_rest]

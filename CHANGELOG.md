@@ -6,113 +6,158 @@ Open work lives in [TODO.md](TODO.md).
 
 ## [Unreleased]
 
+The Streamlit app is replaced by a React dashboard on a FastAPI API, cut to what the app is for:
+whether options are priced rich or cheap, and a collector that builds the dataset to study it.
+Pages added since 0.2.0 (News, NDX, 0DTE, Risk) were removed with the rest before release.
+
 ### Added
 
-- 0DTE page: today's NDX, SPX or XSP expiry re-priced every second off its fitted smile by a
-  background watcher reading the live quote feed, during the session and whichever page is open.
-  Mispricings against the smile (bid over fair, ask under fair) and against no-arbitrage bounds
-  (inverted and over-width verticals, negative butterflies, boxes off par) listed after two scans
-  in a row with how long each has stood, outlined on the board, and moved to a session log and the
-  `mispricings` table when they go. Formulas section 18.
-- News page, the first page after sign-in: headlines for the last 24 hours or by day over the
-  week before, the US economic calendar upcoming or released, and a large-cap earnings calendar
-  (Yahoo, stored as `earnings_calendar`) upcoming or reported, with tracked names, IVx and IV
-  rank. Headlines are marked by topic (rates in violet, earnings in blue), ticker and freshness.
-- NDX page: any NDX expiry, same-day included, priced off its own SVI smile fitted to the
-  out-of-the-money mids, Black-76 on the parity forward with time to the minute against the AM or
-  PM settlement. Fair value against bid and ask per contract (rich, cheap, in line), Greeks in
-  points and dollars, and the priced straddle against the same straddle at realized vol.
-  Formulas section 17.
-- Chains from tastytrade carry their settlement (AM or PM), so the surface times AM-only expiries
-  to the open.
-- Risk page: a position book per user across stocks and ETFs, equity and index options, futures,
-  futures options and bonds, added by hand, imported read-only from tastytrade, or loaded from a
-  CSV. Dollar Greeks, SPY-weighted delta and DV01; exposure by sector (funds and index futures
-  looked through), asset class, instrument, underlying or expiry; a risk profile and stress grid
-  over priced SPY moves and IV shifts; VaR and expected shortfall from replaying today's book over
-  two years of windows; beta-neutral and minimum-variance hedges; earnings, ex-dividend dates,
-  expiries and key releases against what each touches. `docs/risk.md`, formulas section 16.
+- Collection profiles (`config/universe.yaml`, `collector.universe`, `docs/universe.md`): 74
+  instruments, each in one of `full_ticks`, `banded_1m`, `narrow_1m`, `index_only`,
+  `underlying_only` and `futures_1m`, replacing the 119-name list. Option data for 18 of them:
+  every listed contract within two years, the same minute granularity for every one. Every instrument gets 1m to 1d candles (daily back
+  30 years), nightly metrics with every field tastytrade returns, a daily metadata snapshot and a
+  membership record.
+- The recorder (`collector.recorder`, Docker service `recorder`): every option contract within
+  two years streamed 09:20 to 16:20 on four DXLink sessions, quotes only (one subscription each),
+  one-minute rows with implied vol and Greeks solved from the quotes
+  (`derive.black_scholes.implied_vol_many`, `greeks_many`), quote ticks for SPY and QQQ, and a
+  minute snapshot of every price and contract the dashboard can read (`collector.live`). Events
+  read from DXLink's compact rows directly. Nightly 1-minute trade candles for every contract.
+- The close snapshot of every listed contract of every name with options: the recorder's 15:50
+  state for what it holds, and the collector's walk of the rest from 15:50, resumable.
+- Futures: every listed /ES, /NQ and /VX contract at 1m and 1d after each session, and their
+  metadata (`future_contracts`).
+- Every listed option contract of every root (`collector.contracts`, `option_contracts`
+  snapshotted daily), daily candles of each topped up nightly.
+- Inventory page and `/api/inventory`: the profiles as a glossary, the streaming budget, and per
+  instrument and dataset what is stored and still to collect.
+- React dashboard (`web/`, Vite and TypeScript): the vol screen, one page per name with its chain,
+  and the collector page. Charts with crosshair tooltips, keyboard steps and a table view each;
+  colors checked for color-vision separation and contrast. Light only, styled after Databento's
+  site, with Inter and Inconsolata bundled. `docs/dashboard.md`.
+- History page and `/api/history/{symbol}`: every stored daily bar on one schema with implied
+  and realized vol, a price chart with volume, up to four names compared from a common start,
+  and a CSV download. API responses are gzipped.
+- HTTP API (`alphasurface.api`): status, screen, symbol, expiries, chain and collector routes,
+  short caches, and the built dashboard on the same port.
+- Rich or cheap (`derive.richness`, formulas section 12): IV rank, IV over 21-session realized,
+  how often the priced 30-day move was beaten over the last year, and 90 against 30-day IV, each
+  scored and summed into a verdict with its reason. Each expiry against the curve through its
+  neighbors; each out-of-the-money contract against the smile its neighboring strikes imply,
+  flagged only when its bid or ask is off it, and against realized vol.
+- Black-76 implied vol for a whole expiry at once (`derive.forward.black76_iv_many`), about ten
+  times faster than solving contract by contract.
+- Collector service (`collector.service`): the close snapshot, nightly market metrics,
+  futures, metadata and contract lists on a New York schedule, and a backfill of candles (OHLC,
+  volume, VWAP, implied vol, open interest) for the underlyings at 1m to 1d, every listed option
+  contract at 1d and every futures contract at 1m and 1d, before the feed drops them
+  (`docs/probe-results.md`), with expired monthlies once a probe finds them served. What each
+  instrument gets comes from its collection profile (above); each listed job gets a last pass
+  the day after its expiry, so a contract's final sessions are kept, and jobs for names that
+  leave the list are dropped while their rows stay. Every request spends from a budget
+  (`collector.pacing`); jobs resume from a cursor and commit only after their rows are stored.
+  `--status`, `--once`, `--check`; a `collector` Docker service and launchd and systemd units.
+  `docs/collector.md`.
+- `candles` table, partitioned by underlying, and `data/collector/state.json`.
+- Nightly compaction (`storage.writer.compact`): each finished day of chain and metrics pulls,
+  and each finished month of an underlying's candles, merged into one file.
+- Candle history for many symbols in one request (`collector.tasty.candles_many`).
+- Without tastytrade, SPY, QQQ and DIA read implied vol from VIX, VXN and VXD, SPY's term curve
+  from VIX9D to VIX6M, and a chain falls back to its latest stored pull.
+- Chains from tastytrade carry their settlement (AM or PM), so each expiry is timed to it.
 - Futures roots for micros, Treasuries, energy, metals, grains, currencies and crypto in
   `alphasurface.symbols`.
-- Options: a Strikes control (10, 20 or 40 each side of the money, or all) beside the expiry.
 - `TODO.md`: open work by priority, with what needs a go-ahead.
-- Options: deep in-the-money contracts whose price does not solve for an IV (a wide quote under
-  the no-arbitrage bound) take the other side's IV at the same strike, which put-call parity
-  makes the same; their Greeks follow from it. Such IVs show in italics on the board, and the
-  contract panel names the side the IV came from.
-- Options: the board shows when it was pulled and, below 100%, the share of contracts that
-  quoted.
 - Tests for the market clock, the symbol map, the feed status, candles, chain coverage, the rate,
   dividend, horizon IV and metrics-table helpers, and the Yahoo collector's default universe.
 
 ### Changed
 
-- CI keeps to what must hold before an image ships: the secret scan, `make smoke` (a lint for
-  code that cannot run, then the pricing, implied vol, expected move, storage and config tests) and
-  a build that starts the image. The full suite, the type check and the coverage floor run locally
-  with `make check`, and the dependency audit warns instead of blocking the publish.
-- Dashboard: the rail keeps fear and greed and the upcoming calendar; news moved to the News
-  page. Wider page gutters on wide screens.
-- Options: Full screen now lifts the whole chain panel over the page, with its header, expiry
-  picker and every strike, instead of Streamlit's table fullscreen, which showed the same few
-  rows alone on a blank screen.
-- `docs/schema.md` covers the 5-minute interval, session-date keying for daily bars, the new
-  `market_metrics` columns and the Research and instrument tables.
-- Version 0.2.0 in `pyproject.toml`.
-- Research, Fundamentals: the statements panel puts its title and controls on one row, runs oldest
-  to newest like the chart beside it, shows one YoY column and the units in the header; filings
-  read as what they are (annual, quarterly, current report) and open on click; the next earnings
-  report shows its date only (Yahoo's times are placeholders); side-by-side cards end level;
-  market cap is no longer repeated under Valuation.
-- Research, Economy: the calendar has Upcoming and Released views, fixed number columns, drops
-  columns empty in the view, and sits beside the Treasury curve and the 10Y minus 3M spread.
-- The Streamlit entry moved from `present/streamlit_app.py` to `src/alphasurface/app.py`, so
-  edits anywhere in the package reload the running app; before, a change outside `present/`
-  needed a restart and could crash a page with a missing attribute. `make run` is unchanged.
-- Market bar: during the session the tape and status refresh every 20 seconds on their own,
-  without rerunning the page; the feed reads "tastytrade real-time" or "tastytrade delayed".
-- Dashboard: the KPI strip refreshes every 30 seconds in the session; the implied vs realized
-  panel reads one row per name through the metrics table; the expected-move cone uses the
-  name's implied vol for the horizon (tastytrade IV at the nearest expiry, then IVx), the index
-  vol and realized vol as fallbacks; an empty store backfills SPY and VIX history instead of
-  stopping with a command to run.
-- Options: the board and contract panel refresh every 45 seconds in the session; the rate and
-  dividend default to the live risk-free rate and the symbol's dividend yield, not the 13-week
-  bill and a fixed 1.2%; a pull is stored at most every 5 minutes per expiry; the picked
-  contract survives a refresh or a change of strike count.
-- Screener: the rate defaults to the live risk-free rate; the vehicles tab takes the symbol's
-  live price, implied vol for a month out and its own dividend yield.
-- Charts: a symbol is checked against the providers before it joins the watchlist, without
-  backfilling its history; an unknown one reads "No such symbol".
-- Yahoo collector: daily bars default to every symbol a page reads (`Config.universe()`), hourly
-  bars to the index ETFs and single names, so the scheduled top-up keeps every page current.
+- The dashboard leads with collection. The Collector page is the home page: the collection day
+  on New York time (the recorder's subscribing and recording window, the close snapshot, the
+  collector's history windows and tasks, a line at now), the recorder live or its next-session
+  estimate (contracts, subscriptions, each DXLink session), backfill progress by kind with the
+  nights left, scheduled tasks, recorded sessions, the limits against tastytrade's and the disk.
+  The per-name backfill list, the budgets panel and the store table are gone from it.
+- The Inventory page has four views: a timeline of how far back each dataset goes per
+  instrument (up to four datasets, log scale of time back), coverage by status, the store's
+  tables with what each holds, and the profiles. The streaming budget moved to the Collector.
+- History is now Charts (`/charts`; `/history` still opens it): volume in its own pane with a
+  scale and its 20-session average, rolled up to weeks or months when days get too thin, kept
+  when names are compared; names are added from a box offering every instrument.
+- The vol screen (now `/screen`) opens with a map of IV rank against implied over realized vol
+  and the verdicts with the readings behind them; the table draws implied against realized as a
+  dumbbell and the term as a slope, with the four reading dots beside the verdict. It screens
+  the collector's option names by default.
+- The header shows New York time and the countdown to the next open or close.
+- The vol screen reads at 1 week, 30 days or 90 days: the tenor's IV (read off the per-expiry
+  curve at 7 and 90 days), realized vol over 5, 21 or 63 sessions, the priced move to the tenor
+  and how often such moves were beaten, and the term to the next tenor out. IV rank stays the
+  30-day rank. `GET /api/screen?tenor=`.
+- Charts is one name's whole archive, any name: a sidebar of everything stored for it and how
+  far back each goes; candles at every stored interval (candlesticks under 220 bars) with a
+  navigator strip over the whole history, presets, earlier and later, a date to go to; the
+  name's implied vol, metrics and term by night; option chains by day from the daily candles,
+  the close snapshot or the minute rows; each contract's candles, implied vol, open interest and
+  minute rows. `GET /api/archive/{symbol}` and its candles, chain, vol and minutes routes.
+- The Inventory counts each candle once: top-ups store a session's candles again, and the
+  counts had included every copy (about a quarter more than stored).
+- The Inventory notes implied vol and Greek data in every view: a timeline group (the name's own
+  IV, each contract's IV daily and 1-minute, the minute Greeks, IV by expiration, metrics),
+  coverage columns for IV history, option IV and Greeks, and a table of where each lives and how
+  far back. The candles' implied vol, stored all along, is counted for the first time: the
+  names' daily back to 2016, the contracts' daily back to their listing (late 2022 for SPX).
+- The recorder notes, each minute, how many held contracts had a quote and how many had Greeks
+  solved, and keeps whether each finished session ran to the end.
+
+- tastytrade credentials are checked before any sign-in: a refresh token without its three
+  dot-separated parts (a paste cut short) is reported as incomplete instead of failing with
+  "Invalid JWT" and counting toward the IP block.
+- Docker: one image built in three stages (the dashboard in Node, then Python), served by uvicorn
+  on container port 8000, health at `/healthz`; a second service runs the collector. Both publish
+  and store as before: `${BIND_IP:-127.0.0.1}:${ALPHASURFACE_PORT:-8100}`, the external `hub`
+  network, `${DATA_DIR:-./data}/app`.
+- `TastytradeChains.contracts` lists a chain's contracts in the band without quoting them, so the
+  collector sizes each request first.
+- Lock files: Streamlit and Plotly out, FastAPI in with Starlette 1.10.0; certifi, filelock,
+  soupsieve and virtualenv raised past advisories published since October.
+- CI type-checks, tests and builds the dashboard before publishing the image; Dependabot watches
+  `web/`.
+- Yahoo collector: daily bars default to every symbol in `Config.universe()`, hourly bars to the
+  index ETFs and single names.
 - CI secret scan runs a pinned, checksum-verified gitleaks over the full history instead of
   gitleaks-action, which failed on the history rewrite.
 
 ### Removed
 
-- Options: the moneyness slider in the sidebar, replaced by the Strikes control.
-- Research: the "set FRED_API_KEY" line on the Economy tab.
+- Streamlit and every page on it: News, Dashboard, Options, NDX, 0DTE, Screener, Charts, Research,
+  Volatility, Risk and Docs, the landing page, the mock sign-in and the Tools dialogs.
+- The code only those pages used: the 0DTE watcher, the fund, news, calendar, fundamentals and
+  macro collectors and their tables, watchlists and position books, simulation and the
+  options-or-underlying comparison, the vol surface, fair value, mispricings, pot odds, the
+  regime flag and sentiment. The screener CLI, its alerts and the studies stay.
+- The Finnhub and FRED keys, the hourly collect timer and plist, and `docs/risk.md`.
 
 ### Fixed
 
-- Risk: the option hedge card says when the benchmark's price or implied vol is missing, instead
-  of reporting no exposure to protect, and its test no longer needs stored data.
-- Research tables had a full border on every cell and no padding: Streamlit's markdown table
-  styles overrode the page's. The page's rules now win.
-- Research and Charts headers: outside the session the price is the official close, with the
-  after-hours or pre-market mark on its own line, never as the day's change. When the stored
-  history is behind the last session (a symbol just added), the close comes from the feed.
-- The analyst rating bar did not render; a P/E of zero showed as 0.00.
+- Dividend yields are read as the decimals tastytrade reports. The check against the dividend
+  per share, which is per payment, had read SPY's 1.05% yield as 0.01%, in the dashboard's
+  implied vol as well.
+
+- Daily candles were asked for with dxfeed's regular-hours flag and came back rebuilt from
+  intraday trades: about 40% of the day's volume, a close that was not the official one, days
+  missing and nothing before late 2022. They are asked for without it now and are the official
+  bars, 8,000 sessions deep (to 1995); the plan fetches every daily job again once.
+- A listed contract's last sessions were never fetched, because the plan runs before the
+  session and the chain drops an expiry the day after. Each listed job now gets a last pass
+  after its expiry, from the contracts already stored.
 - tastytrade chains stopped at strikes within 25% of spot, so long-dated 10-delta wings were
-  never requested and the Volatility grid showed gaps where Yahoo had data. The band now widens
-  with tenor, from about 12% for a weekly to 60% past six months, and the streamer cache holds
-  6,000 symbols instead of 4,000.
+  never requested. The band now widens with tenor, from about 12% for a weekly to 60% past six
+  months, and the streamer cache holds 6,000 symbols instead of 4,000.
 
 ### Security
 
-- certifi, gitpython and soupsieve (and filelock and virtualenv in the dev set) raised to their
-  first versions clear of pip-audit advisories. pillow stays at 12.3.0 until Streamlit allows 13.
 - History rewritten: every commit's author email is the GitHub noreply address, and the early
   project brief, requirements log, context handoff and open-decisions docs, which held personal
   details, are gone from history. Gitleaks and GitHub secret scanning find nothing in it.

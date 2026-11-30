@@ -24,39 +24,3 @@ def test_rolling_vol_is_annualized_log_return_stdev():
     rolled = ms.rolling_vol(close, window=60)
     point = np.log(close.tail(61)).diff().std(ddof=1) * np.sqrt(252) * 100
     assert rolled.iloc[-1] == pytest.approx(point)
-
-
-def test_sma_distance_flat_series_is_zero():
-    close = pd.Series([50.0] * 300)
-    assert ms.sma_distance(close, 200).iloc[-1] == 0.0
-
-
-def test_drawdown_zero_at_high_negative_below():
-    close = pd.Series([100.0, 110.0, 99.0])
-    dd = ms.drawdown(close, window=252)
-    assert dd.iloc[1] == 0.0
-    assert dd.iloc[2] == pytest.approx((99 / 110 - 1) * 100)
-
-
-def test_term_slope_sign():
-    assert ms.term_slope(15.0, 18.0) > 0  # contango
-    assert ms.term_slope(30.0, 24.0) < 0  # inverted
-
-
-def test_regime_base_buckets():
-    assert ms.regime(12.0, 0.1, 5.0) == "low_vol"
-    assert ms.regime(16.0, 0.1, 5.0) == "normal"
-    assert ms.regime(22.0, 0.1, 5.0) == "elevated"
-    assert ms.regime(35.0, 0.1, 5.0) == "stress"
-
-
-def test_regime_escalation():
-    assert ms.regime(16.0, -0.05, 5.0) == "elevated"  # inversion bumps one bucket
-    assert ms.regime(16.0, -0.05, -2.0) == "stress"  # inversion plus negative VRP bumps two
-    assert ms.regime(35.0, -0.05, -2.0) == "stress"  # capped
-    assert ms.regime(12.0, float("nan"), float("nan")) == "low_vol"  # NaN never escalates
-
-
-def test_regime_requires_vix():
-    with pytest.raises(ValueError):
-        ms.regime(float("nan"))

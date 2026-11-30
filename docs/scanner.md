@@ -3,9 +3,9 @@
 Scans many option chains at once for the setups usually checked by hand. Every hit carries a
 sentence saying why, with the numbers in it. A hit is a place to look, not a trade.
 
-Code: rules in `alphasurface.derive.scan`, the options-or-underlying comparison in
-`alphasurface.derive.vehicles`, fetching and alerts in `alphasurface.collector.scan` and
-`alphasurface.collector.alerts`, the page in `alphasurface.present.scanner`.
+Code: rules in `alphasurface.derive.scan`, fetching and alerts in `alphasurface.collector.scan`
+and `alphasurface.collector.alerts`. It runs from the command line (`make scan`); the dashboard's
+vol screen is a different thing (`docs/dashboard.md`).
 
 ## Data flow
 
@@ -15,8 +15,8 @@ provider -> collector.feed -> scan (in memory, on the spot)
 ```
 
 Every chain and daily bar a scan fetches goes through the market-data gateway, so it is analyzed
-right away and stored in the same step (`docs/architecture.md`, data flow). The page scans
-tastytrade chains when credentials are set, else Yahoo; the CLI defaults to Yahoo (`--source`).
+right away and stored in the same step (`docs/architecture.md`, data flow). The CLI scans
+tastytrade chains when credentials are set, else Yahoo (`--source` picks one).
 A scan compares against
 the latest stored quote of each contract from before the run (`storage.reader.previous_chain`,
 up to 4 days back); where there is none, against the vendor's prior close. Synthetic chains are
@@ -32,7 +32,7 @@ trade and anything that needs a spread is skipped.
 For each contract: mark = (bid + ask) / 2 when the market is two-sided, else the last print.
 Spread = ask - bid, spread % = spread / mark, distance = K / S - 1. dte is calendar days from
 today in New York. IV is our own Black-Scholes inversion of the mark (`derive.implied_vol`) with
-the page's rate and dividend; delta, gamma and theta follow at that IV. Tenor is dte / 365 except
+the scan's rate and dividend; delta, gamma and theta follow at that IV. Tenor is dte / 365 except
 for same-day expiries, which use the session clock, minutes left / 390 / 252, so a 0DTE IV is
 annualized over trading time like realized vol. Realized vol is close-to-close over 5, 10, 21 and
 63 sessions of daily bars, with today's price appended while the session is open. ATM IV is the
@@ -109,23 +109,6 @@ Per symbol with a same-day expiry while the session is open, m minutes left: the
 Score: S_d / fair, the multiple of realized the market is charging for the rest of the day. The
 reason also gives the straddle's own 1 SD, S_d / 0.8.
 
-## Options or the underlying
-
-For a target move m over h trading days, each vehicle is marked at the target, at an unchanged
-price and over 4,000 GBM paths (`derive.vehicles.compare`):
-
-- Shares, 100 (short shares for a bearish move, capital at 50% Reg T).
-- Delta one at a margin: the same exposure for margin x notional, standing in for a future.
-  Basis, roll and financing are left out.
-- Calls (puts when bearish) in the money by m / 2, at the money, halfway to the target and at
-  the target, one contract each, capital = premium. Options are valued with implied vol held at
-  its entry level, h days later, with expiry - h days left.
-
-Columns: capital, delta in shares, P&L and return on capital at the target, P&L if the price is
-unchanged, max loss, breakeven at the horizon, then simulated EV, P(profit) and 95% VaR. Paths
-drift at r - q by default (the market's neutral world) or, toggled, so the median path ends at the
-target: mu = ln(1 + m) / t + sigma^2 / 2. Time is in trading days, 252 a year.
-
 ## Running it
 
 ```bash
@@ -154,9 +137,10 @@ cooldown_hours = 24
 
 The CLI notifies on hits due for a notification: never notified before, or last notified more
 than `cooldown_hours` ago. State is `data/alerts/state.json` under a file lock; it also records
-each preset's last hit set, which is how the page shows "new since the last run". Nothing is sent
+each preset's last hit set, so a run can tell what is new since the last one. Nothing is sent
 anywhere unless enabled; ntfy only when a URL is set. To scan on a schedule, run the CLI from
 launchd or systemd like the collectors (`deploy/`).
 
 *2026-10-07: scanner, eight presets, write-through storage, opt-in alerts, options or the underlying.*
 *2026-10-08: renamed Screener; page defaults to tastytrade chains when connected.*
+*2026-11-28: the Screener page and the options-or-underlying comparison removed with Streamlit; the CLI and alerts stay.*

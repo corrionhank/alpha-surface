@@ -1,131 +1,181 @@
 # Dashboard
 
-The market page (`alphasurface.present.overview`). Most critical numbers first, then charts,
-implied vol, fund data and the index table, with fear and greed and the upcoming calendar in a
-fixed right rail. Headlines, past releases and earnings are on the News page, the first page
-after sign-in (below). Everything is context, not a forecast or a signal.
+A React app (`web/`) served by the API (`alphasurface.api`). Five pages: the collector (the home
+page), the inventory, charts, the vol screen and one page per name. Every number is context, not
+a forecast or a signal. Formulas: `docs/formulas.md` section 12.
+
+The header carries New York time to the second and the countdown to the regular session's next
+open or close (holidays and early closes from the API's calendar), with the local time beside it
+when the browser is not on New York time.
 
 ## Data
 
-- Market series (index ETFs, the VIX family, TLT, IEF, HYG, GLD) come from the `ohlcv` store
-  through `present.data`, topped up live and read in one batched query every 5 minutes. Seed with
-  `make collect-bars`. During the session the header shows live tastytrade marks.
-- Implied vs realized by name uses the latest stored `market_metrics`; when that copy is older
-  than 15 minutes and credentials are set, the page pulls again through the gateway, which stores
-  it, so page views add to the IV history.
-- Fund profiles, holdings, news and the calendars are write-through. The page shows the latest
-  stored copy at once; when it is older than its window it refreshes in a background thread and the
-  new copy appears on the next read. Only an empty store waits, up to 8 seconds, for the first
-  fetch. A failed fetch or write is logged and never breaks the page.
+The pages read `/api/*` only; the API reads through the gateway (`collector.feed`), so what a page
+pulls is also stored.
 
-| Table | Source | Refresh window |
+| Route | Returns | Cached |
 |---|---|---|
-| `etf_profile` | `yf.Ticker.info`, `funds_data.fund_operations` | 6 h |
-| `etf_holdings` | `funds_data.top_holdings`, `sector_weightings` | 6 h |
-| `news` | `yf.Search` for S&P 500, Nasdaq 100, stock market, Federal Reserve; Finnhub general news if `[news] finnhub_api_key` is set | 15 min |
-| `econ_calendar` | `yf.Calendars` economic events, 3 days back to 10 ahead; FRED release dates only if Yahoo's calendar is unavailable | 6 h |
-| `earnings_calendar` | `yf.Calendars` earnings, US market cap from $20B, 7 days back to 21 ahead, up to 5 pages of 100 | 6 h |
+| `/api/status` | tastytrade connection and its problem if any, the market session, the option names and every instrument | 60 s in the page |
+| `/api/screen?symbols=` | the four readings and the verdict per name | metrics 60 s, closes 5 min |
+| `/api/symbol/{symbol}` | readings, the term structure now and a week ago, two years of IV and realized vol | 60 s |
+| `/api/symbol/{symbol}/expiries` | listed expiries | 1 h |
+| `/api/symbol/{symbol}/chain?expiry=` | every contract flagged, the smile, the straddle and the move | 60 s; stored at most every 5 min |
+| `/api/history/{symbol}` | every stored daily bar: open, high, low, close, volume, 30-day implied and 21-session realized vol | 5 min |
+| `/api/archive/{symbol}` | what the store holds for one name, dataset by dataset (prices per interval, its implied vol, option candles and expirations, futures contracts, close snapshots, minute rows, metrics, the term) with how far back and how much; a futures root goes as `_ES` | 5 min |
+| `/api/archive/{symbol}/candles?interval=&contract=&start=&end=` | bars of the name or of one option or futures contract, the latest copy of each candle | none |
+| `/api/archive/{symbol}/chain?date=&expiry=&source=&minute=` | one day's chain for one expiration from the option candles, the close snapshot or the minute rows | the dates 5 min |
+| `/api/archive/{symbol}/vol?term_date=` | the name's implied vol, realized vol, nightly metrics, one night's IV by expiration | none |
+| `/api/archive/{symbol}/minutes?date=&contract=` | one contract's minute rows on one session | none |
+| `/api/collector` | the collector's and recorder's state files and settings, the collection day's schedule, backfill progress by kind, the disk, the store's size | 5 min for the store |
+| `/api/inventory` | the universe by profile, a status per instrument and dataset, each dataset's first and last date per instrument, the store's tables, names no longer collected | 5 min for the store |
 
-Columns and storage: `docs/schema.md`. `Ticker.news` returns nothing in yfinance 1.4.1, so news
-uses search.
+Sources, in order of preference:
 
-## KPI band
+- Implied vol: tastytrade market metrics (IVx, IV rank, percentile, per-expiry IV), pulled when the
+  stored copy is older than 15 minutes. Without tastytrade, SPY, QQQ and DIA read the Cboe vol
+  index (VIX, VXN, VXD) from stored Yahoo closes, ranked against its own year; SPY's term curve
+  is VIX9D, VIX, VIX3M and VIX6M. Single names have no implied vol without tastytrade.
+  tastytrade numbers pulled before the previous session opened are never scored as current: the
+  index ETFs fall back to their vol index, other names show "stale since" and no reading.
+- IV history: the last stored IVx of each day, then the backfilled underlying candles' implied
+  vol, then the vol index.
+- Prices and realized vol: daily closes from the `ohlcv` store, topped up from Yahoo; the live
+  tastytrade mark for spot when the streamer has one.
+- Chains: tastytrade when connected, else Yahoo (delayed); when neither answers, the latest
+  stored pull of that expiry, labeled as such.
+- The dashboard holds one of the login's five DXLink sessions; the recorder holds four. Run with
+  `ALPHASURFACE_STREAMING=off`, the dashboard opens none and reads live prices and chains from
+  the recorder's minute snapshot (`collector.live`) instead, which frees a fifth session for
+  the recorder.
 
-| Tile | Definition |
-|---|---|
-| SPY, QQQ | last; change over 1, 5, 21 sessions |
-| VIX, VXN | level; point change over 1, 5, 21 sessions |
-| Priced move today | VIX1D / sqrt(252), the one-day 1 SD move in %; VIX / sqrt(252) when VIX1D is missing |
-| Regime | `derive.market_state.regime` (VIX level, term slope, VRP), formulas section 12 |
-| Fear and greed | the lens below, its label and its reading a week ago |
-| SPY, QQQ implied minus realized | VIX minus SPY 21-day realized; VXN minus QQQ 21-day realized; percentile of own history |
-| Term structure | VIX3M / VIX; above 1 is contango |
-| SPY vs 200-day | % from the 200-day average, its percentile, % off the 52-week high |
-| SKEW | level and point changes (VVIX when SKEW is missing) |
+## Collector (`/`)
 
-## Charts
+What is being recorded and collected, on the New York day.
 
-SPY and QQQ daily candles over six months, with 1, 3 and 6-month changes and 21-day realized vol
-in the header.
+- The collection day: three lanes (the market's regular session, the recorder, the collector) on
+  a 24-hour axis: the recorder subscribing and recording, the close snapshot, the collector's
+  history windows, the stretch it stays off DXLink, and the contract lists, metrics and futures
+  tasks. What is done is solid, what is still to come pale, with a line at now; before a session
+  it shows the next trading day. A table view lists every step.
+- The recorder: in the session, contracts held, the minute it is on, rows and ticks, how many
+  contracts had a quote last minute and how many of those had Greeks solved, the close snapshot,
+  each DXLink session's subscriptions and errors; before it, the next session's estimate
+  (contracts, subscriptions used of the budget, how long subscribing takes).
+- History backfill: jobs done per kind (underlying candles, option daily and 1-minute candles,
+  futures), contracts fetched, today's contract budget and the nights left at it.
+- Scheduled tasks with when they run and their last result; recorded sessions (contracts,
+  minutes, rows, ticks, complete or stopped); the limits every request spends from against
+  tastytrade's, and the disk; the latest backfill jobs, folded away.
 
-## Implied vs realized vol
+## Vol screen (`/screen`)
 
-One row per name from tastytrade metrics: a dumbbell on a shared vol axis from 30-day realized
-(hollow) to IVx (filled), then IVx, HV30, IV / HV, IV rank and earnings within 60 days. Sorted by
-IV / HV, richest first; a dotted segment marks implied below realized.
+Every reading is taken at a tenor chosen at the top, 1 week, 30 days or 90 days (`?t=7`, `30`,
+`90`): the tenor's implied vol (IVx at 30 days, read off the per-expiry curve at 7 and 90),
+realized vol over 5, 21 or 63 sessions, the 1 SD move priced to the tenor and how often the last
+year's moves over as many sessions beat it, and the term from the tenor to the next one out (7 to
+30, 30 to 90, 90 to 180 days). IV rank stays the 30-day 52-week rank, the only year-long one.
+An earnings date inside the tenor is marked.
 
-## Implied vol panel and term curve
+- A map of the two readings that carry most of the verdict: IV rank across, implied over
+  realized vol up on a log scale (0.5x and 2x equally far from 1x), the threshold lines dashed,
+  the corners rich or cheap on both tinted, each name a dot in its verdict's color. Hover or focus
+  a dot for its four readings; a click opens the name. A table view lists the points.
+- Verdicts: the names priced rich and cheap with the readings behind each and those against it,
+  and the names that read neither.
+- Every reading, one row per name: spot with the next session's priced move, 30-day IV and its
+  source, IV rank on a meter marking the thresholds, implied against realized as a dumbbell on
+  one vol scale for every row, the 30-day move and how often it was beaten, the 30 to 90-day
+  term as a slope, days to earnings, the four reading dots and the verdict. Sorted by verdict,
+  richest first; any column sorts.
+- How the screen reads: each reading and its thresholds in a sentence.
 
-VIX, VXN, VIX1D, VIX9D, VIX3M, VIX6M, VVIX, SKEW: level, point change over 1, 5 and 21 sessions,
-and the percentile of today's level within the last 252 sessions (`derive.iv_panel`).
+The names are the collector's option names unless chosen on the page (kept in the browser).
 
-Term curve: VIX1D (1 day), VIX9D (9), VIX (30), VIX3M (93), VIX6M (186) on the last date every
-tenor printed, against 5 and 21 sessions earlier. Upward sloping is contango.
+## Symbol (`/symbol/{symbol}`)
 
-## Expected move
+- The four readings as cards: the value, the sentence, the thresholds.
+- The priced moves (next session, 30 days), IV, realized vol and IV minus RV against its own
+  history.
+- Implied against realized: both lines over 6 months to 2 years, the gap shaded warm where
+  implied is above realized and cool where it is below.
+- Term structure: IV by days to expiry now and a week ago (same expiries), each expiry flagged
+  when it sits 1.5 points or more off the curve through its neighbors, with the 1 SD move to it.
+- Chain, for one expiry (`?expiry=`): ATM IV against realized, the straddle, the 1 SD move to
+  expiry, and counts of rich and cheap contracts; the smile (IV at the mid of each
+  out-of-the-money strike, its bid-to-ask range, and what the neighboring strikes imply); and
+  the contracts table, calls and puts around the strike, within 1 SD of spot or every strike.
+  In-the-money cells are shaded and never flagged.
 
-The 1 and 2 SD cone for a universe symbol over 1W, 2W, 1M or 2M (`derive.expected_move`, formulas
-section 5), from VIX for SPY, VXN for QQQ, and 21-day realized vol for the rest.
+## Charts (`/charts`; `/history` still opens it)
 
-## Fund cards
+One name's whole archive, any name: the box at the top opens another (a name the collector does
+not follow gets Yahoo's daily bars, stored on first look). A sidebar lists everything stored for
+the name with how far back each goes and how much; the view beside it (`?v=`):
 
-Trailing P/E, price to book, dividend yield, expense ratio, assets, year to date, 3-year average
-return, and where the last close sits in the 52-week range. Top 10 holdings with weights, their
-combined weight, and effective names = 1 / sum of squared shares within the top 10
-(`derive.funds`). The six largest sectors.
+- Prices: candles at any stored interval, 1 day to 1 minute (`?i=`), or for a futures root, any
+  of its contracts. The chart draws candlesticks when the window holds fewer than 220 bars and the
+  close otherwise, with volume and its 20-bar average beneath. A strip under it holds the whole
+  history: drag its box to move through it, drag the edges to widen or narrow it, click to jump;
+  arrow keys move it too. Presets (1D to 10Y and all, ending where the window ends), earlier and
+  later by a window's width, and a date to go to do the same. Bars sit side by side, so nights
+  and weekends take no room. The window is in the query (`a`, `b`). The daily view compares up to
+  three more names, indexed to the window's start.
+- Implied vol: the name's own implied vol on its daily candles against 21-session realized,
+  tastytrade's IVx and HV30, IV rank and percentile, and any night's implied vol by expiration.
+- Chains by day: one day's chain for one expiration, calls and puts around the strike, opened at
+  the money, from the daily option candles (close, volume, implied vol, open interest), the close
+  snapshot (bid, ask, volume, open interest) or the recorder's minute rows at a chosen minute
+  (bid, ask, implied vol, delta). Earlier and later step through the stored days.
+- A contract (a click in the chain): its daily or 1-minute candles with the same navigation, its
+  implied vol and open interest beneath, and its minute rows with Greeks for any recorded session.
 
-## Index and cross-asset ETFs
+Every view has a table of what is shown and a CSV download of it.
 
-The universe plus TLT, IEF, HYG and GLD: last, change over 1 day, 1 week and 1 month, distance
-from the 50 and 200-day averages, 21-day realized vol and its 1-year percentile, drawdown.
+## Inventory (`/inventory`)
 
-## Right rail
+What the store holds for every instrument in `config/universe.yaml` (`docs/universe.md`).
 
-**Fear and greed.** Our own composite from stored prices (`derive.sentiment`), not CNN's index.
-Six components, each the percentile of today's value within its own history up to today
-(expanding, no look-ahead, at least 252 sessions), oriented so 100 is greed, then averaged with
-equal weight:
+- Tiles: sessions of option minute data stored, option contracts followed, the earliest daily
+  bar, the earliest contract implied vol with when the minute Greeks start, the share of
+  instrument datasets collected, the store's size and the disk's free space.
+- Four views (`?view=`):
+  - Timeline: how far back each dataset goes. Up to four datasets at once, in three groups:
+    prices (daily to 1-minute candles), options (option daily and 1-minute candles, minute rows,
+    quote ticks, close snapshots), and implied vol and Greeks (the name's own implied vol on its
+    daily candles, each contract's implied vol on the option candles daily and 1-minute, the
+    recorder's Greeks each minute, IV by expiration, market metrics). Each in its slot's color; per instrument, one lane per dataset from its first stored
+    date to its last, on a log scale of time back so thirty years and a day share the axis
+    (ticks at 30, 10 and 3 years, a year, 3 months, a month, a week, a day, with their dates).
+    A hollow mark is a dataset the profile collects with nothing stored yet; a pale bar is data
+    kept from before the profile stopped collecting it. Above the lanes, each dataset's earliest
+    date and how many instruments have it. The selection is in the query string (`ds`); a name
+    opens its chart.
+  - Coverage: per dataset, instruments collected, partly collected, over budget or failed, with
+    the rest still to collect; per instrument, one cell per dataset pairing a glyph with a word
+    and a short figure. IV history, Option IV and Greeks have their own columns.
+  - Tables: where implied vol and Greeks live (which table and column, from when, how many rows
+    and names), then each table the collector writes, what it holds, rows, symbols, first and
+    last date, and its size as a share of the store.
+  - Profiles: one card per collection profile with what it collects and its members, what every
+    instrument gets, what is deferred, and the names from earlier lists whose data stays stored.
+- A profile filter and a symbol or group search scope the timeline and coverage.
 
-| Component | Value | Greed when |
-|---|---|---|
-| VIX vs 50-day | VIX / 50-day average of VIX - 1 | low (inverted) |
-| SPY vs 125-day | SPY / 125-day average - 1 | high |
-| Term structure | VIX3M / VIX | high (contango) |
-| Safe-haven demand | SPY 20-day return - TLT 20-day return | high |
-| Junk-bond demand | HYG 20-day return - IEF 20-day return | high |
-| Realized vol | SPY 21-day close-to-close vol | low (inverted) |
+## Look
 
-Bands: under 25 extreme fear, 25 to 45 fear, 45 to 55 neutral, 55 to 75 greed, 75 and up extreme
-greed. Status color only at the extremes and the fear and greed bands, always with the word.
+Light only, in the manner of Databento's site: a navy header, white pages, navy ink, an indigo
+accent, lavender-tinted hairlines and table heads, pill-shaped segmented controls. Inter for
+text and Inconsolata for code, both bundled with the app (no font request leaves the tailnet).
+Chart colors do one job each: the accent for the series that matters, gray for the reference
+series, a warm and a cool hue for rich and cheap, and indigo, orange, teal and amber for
+compared names. They were checked with the palette validator (lightness band, chroma,
+color-vision separation on every pair, contrast) on white; four compared names is the most that
+pass. Every chart has a legend, labels at the line ends, a table of the same data, and a
+crosshair that arrow keys move as well as the pointer.
 
-**Economic calendar.** Upcoming US events from today, times Eastern, 14 rows. Key releases
-(default view) match CPI, PPI, PCE, payrolls, claims, GDP, retail sales, ISM, FOMC, fed funds,
-JOLTS, sentiment and durable goods. A link opens the News page; the Research page's Economy tab
-carries the calendar too.
-
-## News page
-
-The first page after sign-in (`alphasurface.present.news`, panels in `present.feeds`). Marks:
-blue for tickers, tracked names and earnings stories; violet for rates stories and key releases;
-a blue rule and time on headlines under an hour old.
-
-**Market news.** Every stored pull, deduplicated by id and by normalized headline. Last 24 hours,
-newest first, up to 40; or earlier this week, by day, up to 15 a day. A headline's topic is Rates
-(the Federal Reserve query, or Fed, FOMC, Powell, rate cuts and hikes, Treasuries, yields,
-inflation, CPI, PCE in the title), else Earnings (earnings, results, guidance, EPS, revenue,
-profit), else none (`collector.reference.news_topic`). Related tickers in display spelling, up to 3.
-
-**Economic calendar.** Upcoming (from today, soonest first) or Released (before now, latest
-first, back to the stored window's 3 days), up to 40 rows, with actual in bold, forecast and
-prior. Key releases only by default.
-
-**Earnings calendar.** Yahoo's large caps plus every tracked name (the metrics universe and your
-watchlist), with tastytrade's next date for a tracked name Yahoo does not list
-(`derive.earnings`). Upcoming: today and the next 14 days. Reported: the 7 days before today,
-with estimate, actual and surprise. Each day shows its tracked names and the 8 largest others;
-tracked names carry IVx and IV rank. Timing: before the open or after the close, blank when Yahoo
-gives none.
-
-*2026-10-07: dashboard rebuilt: KPI band, SPY and QQQ charts, IV panel and term curve, fear and greed lens, fund cards, news, calendar.*
-*2026-10-08: implied vs realized by name from tastytrade metrics; feeds moved to a fixed right rail.*
-*2026-10-15: News page, the first page after sign-in: headlines past and latest, released and upcoming releases, earnings calendar; the Dashboard keeps the upcoming calendar. Wider page gutters.*
+*2026-11-28: React dashboard in place of the Streamlit pages: vol screen, symbol, history,
+collector. Light theme. 2026-11-29: the Inventory page. Its status colors (collected, partly
+collected, over budget, failed, in bar order) passed the validator's adjacent-pair checks;
+partly collected and over budget sit under 3:1 on white, so every bar carries its counts and a
+table view, and every cell a glyph shape and a word. Later that day: the collector became the
+home page with the collection day; the inventory's timeline; History renamed Charts, with a
+volume pane; the vol screen's map and verdicts; the market clock.*

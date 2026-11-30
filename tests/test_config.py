@@ -7,7 +7,7 @@ from alphasurface import config
 
 def test_env_wins_and_repr_hides(monkeypatch):
     monkeypatch.setenv("TASTYTRADE_CLIENT_SECRET", "s3cret-value")
-    monkeypatch.setenv("TASTYTRADE_REFRESH_TOKEN", "r3fresh-value")
+    monkeypatch.setenv("TASTYTRADE_REFRESH_TOKEN", "eyJhbGc.r3fresh-value.c2lnbmF0dXJl")
     monkeypatch.setenv("TASTYTRADE_SANDBOX", "true")
     tt = config.load_config().tastytrade
     assert tt.ready and tt.sandbox and tt.client_secret == "s3cret-value"
@@ -17,13 +17,14 @@ def test_env_wins_and_repr_hides(monkeypatch):
 def test_not_ready_without_both(monkeypatch):
     monkeypatch.setenv("TASTYTRADE_CLIENT_SECRET", "x")
     monkeypatch.setenv("TASTYTRADE_REFRESH_TOKEN", "")
-    assert not config._tastytrade().ready
+    tt = config._tastytrade()
+    assert not tt.ready and "TASTYTRADE_REFRESH_TOKEN" in tt.problem
 
 
-def test_api_keys_from_env_and_hidden(monkeypatch):
-    monkeypatch.setenv("FINNHUB_API_KEY", "fh-key-value")
-    monkeypatch.delenv("FRED_API_KEY", raising=False)
-    monkeypatch.setattr(config, "load_dotenv", lambda *a, **k: None)
-    keys = config.load_config().keys
-    assert keys.finnhub == "fh-key-value" and keys.fred == ""
-    assert "fh-key-value" not in repr(keys)
+def test_a_refresh_token_cut_short_is_caught_before_any_sign_in(monkeypatch):
+    """A JWT pasted only up to its first dot is what tastytrade answers with "Invalid JWT"."""
+    monkeypatch.setenv("TASTYTRADE_CLIENT_SECRET", "x")
+    for cut in ("eyJhbGciOiJFZERTQSJ9", "eyJhbGc.payload", "eyJhbGc..sig"):
+        monkeypatch.setenv("TASTYTRADE_REFRESH_TOKEN", cut)
+        tt = config._tastytrade()
+        assert not tt.ready and "incomplete" in tt.problem and cut not in tt.problem
