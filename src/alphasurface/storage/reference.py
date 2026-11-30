@@ -1,5 +1,5 @@
-"""Reference data store: ETF profiles, holdings, news, the economic and earnings calendars,
-tastytrade market metrics and per-expiry IV, and instrument descriptions.
+"""Reference data store: tastytrade market metrics, per-expiry IV, instrument metadata, the
+daily option and futures contract lists, and the universe's daily membership record.
 
 Same shape as the chain store: every fetch is its own new Parquet file inside a day partition,
 named by time and a random id, so concurrent writers (two sessions, a session and the CLI) never
@@ -19,19 +19,12 @@ import pandas as pd
 from alphasurface.config import Config
 
 TABLES = (
-    "etf_profile",
-    "etf_holdings",
-    "news",
-    "econ_calendar",
     "market_metrics",
     "iv_term",
     "instruments",
-    "fundamentals",
-    "financials",
-    "earnings",
-    "earnings_calendar",
-    "macro_series",
-    "mispricings",
+    "option_contracts",
+    "future_contracts",
+    "universe_membership",
 )
 
 

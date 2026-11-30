@@ -13,6 +13,7 @@ cannot be backfilled later. Read-only: nothing here can place or change an order
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import math
 
@@ -30,6 +31,14 @@ def _f(x) -> float:
     return math.nan if x is None or x == "" else float(x)
 
 
+def _num(x) -> float:
+    """A number when the field holds one, else NaN (the raw column keeps the original)."""
+    try:
+        return _f(x)
+    except (TypeError, ValueError):
+        return math.nan
+
+
 def _date(x) -> pd.Timestamp:
     return pd.Timestamp(x) if x else pd.NaT
 
@@ -40,8 +49,21 @@ def _pct(x) -> float:
     return v / 100 if v == v else v
 
 
+def _model(item):
+    """A MarketMetricInfo from a raw API item; None if the SDK cannot read it."""
+    from tastytrade.metrics import MarketMetricInfo
+
+    try:
+        return MarketMetricInfo(**item)
+    except Exception:
+        log.warning("metrics for %s not readable by the SDK", item.get("symbol"), exc_info=True)
+        return None
+
+
 def metrics_frames(items: list, collected_at: pd.Timestamp) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """One row per symbol for market_metrics, one per symbol and expiry for iv_term.
+    """One row per symbol for market_metrics, one per symbol and expiry for iv_term. Items are
+    the API's raw dicts (tasty.metrics_raw), kept whole in the raw column so every field
+    tastytrade returns is stored, or SDK objects.
 
     Units, normalized: every vol and rank is a decimal (0.15 = 15%); iv_hv_diff stays in vol
     points as tastytrade reports it. Two IV ranks are kept because tastytrade publishes two
@@ -51,7 +73,19 @@ def metrics_frames(items: list, collected_at: pd.Timestamp) -> tuple[pd.DataFram
     SDK object lacks are left empty rather than failing the pull.
     """
     rows, term = [], []
-    for m in items:
+    for item in items:
+        raw = item if isinstance(item, dict) else None
+        m = _model(item) if raw is not None else item
+        if m is None:
+            rows.append(
+                {
+                    "collected_at": collected_at,
+                    "source": SOURCE,
+                    "symbol": str(raw.get("symbol", "")),
+                    "raw": json.dumps(raw, default=str),
+                }
+            )
+            continue
         earn = m.earnings
         rows.append(
             {
@@ -88,6 +122,12 @@ def metrics_frames(items: list, collected_at: pd.Timestamp) -> tuple[pd.DataFram
                 "liquidity_rank": _f(getattr(m, "liquidity_rank", None)),
                 "iv_updated_at": _date(getattr(m, "implied_volatility_updated_at", None)),
                 "updated_at": pd.Timestamp(m.updated_at),
+                "liquidity_value": _num(getattr(m, "liquidity_value", None)),
+                "liquidity_running_state": _num(getattr(m, "liquidity_running_state", None)),
+                "dividend_pay_date": _date(getattr(m, "dividend_pay_date", None)),
+                "listed_market": getattr(m, "listed_market", None),
+                "lendability": getattr(m, "lendability", None),
+                "raw": json.dumps(raw, default=str) if raw is not None else None,
             }
         )
         for e in m.option_expiration_implied_volatilities or []:

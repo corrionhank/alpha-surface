@@ -25,12 +25,16 @@ Read endpoints only. Nothing here imports or calls order entry (Development prin
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import math
+import os
 import random
+import re
 import threading
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from datetime import datetime
 from typing import Any
 
@@ -39,8 +43,16 @@ import httpx
 from alphasurface.config import Tastytrade, load_config
 
 log = logging.getLogger(__name__)
-logging.getLogger("tastytrade").setLevel(logging.WARNING)  # the SDK logs every frame at DEBUG
 logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def _quiet_sdk() -> None:
+    """Keep the SDK's logger at WARNING. Importing the SDK sets it to DEBUG, which logs every
+    streamer frame in full: megabytes a minute during a backfill."""
+    logging.getLogger("tastytrade").setLevel(logging.WARNING)
+
+
+_quiet_sdk()
 
 CONCURRENCY = 4
 MAX_TRIES = 4
@@ -76,6 +88,7 @@ class _Client:
     async def _open(self, creds: Tastytrade):
         from tastytrade import Session
 
+        _quiet_sdk()  # the SDK is first imported here or just before, and its import sets DEBUG
         self._sem = asyncio.Semaphore(CONCURRENCY)
         session = Session(
             creds.client_secret,
@@ -111,9 +124,42 @@ _client: _Client | None = None
 _failed: str | None = None
 
 
+def streaming_allowed() -> bool:
+    """Whether this process may open a DXLink connection. The dashboard runs with
+    ALPHASURFACE_STREAMING=off: during the session the recorder holds every DXLink session a
+    login allows, and the dashboard reads its snapshot from the store (collector.live)."""
+    return os.environ.get("ALPHASURFACE_STREAMING", "on").strip().lower() not in (
+        "off",
+        "0",
+        "false",
+        "no",
+    )
+
+
+def close_stream() -> bool:
+    """Close this process's DXLink connection, freeing its session for the recorder. Returns
+    whether one was open. The next quote or candle request opens it again."""
+    c = _client
+    if c is None or c.stream.task is None:
+        return False
+    c.run(c.stream.close(), timeout=30)
+    return True
+
+
 def ready() -> bool:
-    """Credentials present and no failed sign-in so far in this process."""
+    """Credentials present and well formed, and no failed sign-in so far in this process."""
     return load_config().tastytrade.ready and _failed is None
+
+
+def problem() -> str:
+    """Why tastytrade is unavailable in this process, "" when it is usable or not tried yet."""
+    if _failed is not None:
+        return f"tastytrade sign-in failed, not retrying until restart: {_failed}"
+    return load_config().tastytrade.problem
+
+
+def connected() -> bool:
+    return _client is not None
 
 
 def client() -> _Client:
@@ -126,8 +172,8 @@ def client() -> _Client:
         if _failed is not None:
             raise NotConfigured(f"tastytrade sign-in failed earlier, not retrying: {_failed}")
         creds = load_config().tastytrade
-        if not creds.ready:
-            raise NotConfigured("set TASTYTRADE_CLIENT_SECRET and TASTYTRADE_REFRESH_TOKEN in .env")
+        if creds.problem:  # caught here, before a sign-in attempt counts against the IP
+            raise NotConfigured(creds.problem)
         try:
             _client = _Client(creds)
         except Exception as exc:  # do not retry a refresh grant: repeated failures block the IP
@@ -150,6 +196,49 @@ def metrics(symbols: list[str]) -> list:
     c = client()
     chunks = [symbols[i : i + 50] for i in range(0, len(symbols), 50)]
     return [m for part in _gather([c.call(get_market_metrics, ch) for ch in chunks]) for m in part]
+
+
+def metrics_raw(symbols: list[str]) -> list[dict]:
+    """Market metrics as tastytrade returns them, every field, one dict per symbol it knows.
+    A symbol it has no metrics for is simply absent."""
+    c = client()
+
+    async def fetch(session, chunk: list[str]) -> list[dict]:
+        data = await session._get("/market-metrics", params={"symbols": ",".join(chunk)})
+        return list(data.get("items", []))
+
+    chunks = [symbols[i : i + 50] for i in range(0, len(symbols), 50)]
+    return [m for part in _gather([c.call(fetch, ch) for ch in chunks]) for m in part]
+
+
+def equities_raw(symbols: list[str]) -> list[dict]:
+    """Instrument records for equities, ETFs and indexes, every field as returned. Some indexes
+    (VIX9D, VIX3M, VVIX) have none."""
+    c = client()
+
+    async def fetch(session, chunk: list[str]) -> list[dict]:
+        data = await session._get(
+            "/instruments/equities", params={"symbol[]": chunk, "per-page": 250}
+        )
+        return list(data.get("items", []))
+
+    chunks = [symbols[i : i + 100] for i in range(0, len(symbols), 100)]
+    return [e for part in _gather([c.call(fetch, ch) for ch in chunks]) for e in part]
+
+
+def futures_raw(product_codes: list[str]) -> list[dict]:
+    """Every listed contract of these futures products (ES, NQ, VX), every field as returned:
+    expiration, last trade and first notice dates, multiplier, tick size, streamer symbol."""
+    c = client()
+
+    async def fetch(session) -> list[dict]:
+        data = await session._get(
+            "/instruments/futures",
+            params={"product-code[]": [p.lstrip("/") for p in product_codes], "per-page": 250},
+        )
+        return list(data.get("items", []))
+
+    return c.run(c.call(fetch))
 
 
 CHAIN_TTL = 3600  # listed expiries and strikes change a few times a day at most
@@ -292,14 +381,25 @@ def stream_quotes(
 def candles(
     symbol: str, interval: str, start: datetime, timeout: float = 15.0, quiet: float = 1.0
 ) -> list:
-    """Candle events for one streamer symbol from `start`, regular hours only, aligned to the
-    session (so 1h bars open at 09:30, as Yahoo's do). start is required: dxfeed's default is
-    2001, a full-history pull. Collects until the snapshot ends or nothing new arrives for
-    `quiet` seconds, then unsubscribes."""
+    """Candle events for one streamer symbol from `start`, aligned to the session: intraday
+    candles cover the regular session (so 1h bars open at 09:30, as Yahoo's do) and daily ones
+    are the official bars. start is required: dxfeed's default is 2001, a full-history pull.
+    Collects until the snapshot ends or nothing new arrives for `quiet` seconds, then
+    unsubscribes."""
+    return candles_many([symbol], interval, start, timeout, quiet)[symbol]
+
+
+def candles_many(
+    symbols: list[str], interval: str, start: datetime, timeout: float = 60.0, quiet: float = 2.0
+) -> dict[str, list]:
+    """candles() for several streamer symbols in one subscription message, keyed by symbol. A
+    symbol the feed has nothing for comes back as an empty list. Callers pace these requests
+    (collector.pacing): each symbol is two subscription changes."""
     if start is None:
         raise ValueError("candles need an explicit start time")
     c = client()
-    return c.run(c.stream.candles(symbol, interval, start, timeout, quiet), timeout=timeout + 30)
+    wanted = list(dict.fromkeys(symbols))
+    return c.run(c.stream.candles(wanted, interval, start, timeout, quiet), timeout=timeout + 30)
 
 
 def _f(x) -> float:
@@ -359,42 +459,61 @@ class _Stream:
                 buf.pop(event.time, None)
             else:
                 buf[event.time] = event
-            if event.snapshot_end:
+            if event.snapshot_end or event.snapshot_snip:
                 self.bars_done.add(key)
 
     async def candles(
-        self, symbol: str, interval: str, start: datetime, timeout: float, quiet: float
-    ) -> list:
-        key = (symbol, interval)
-        async with self.bar_locks.setdefault(key, asyncio.Lock()):  # one request per key at a time
-            return await self._candles(symbol, interval, start, timeout, quiet)
+        self, symbols: list[str], interval: str, start: datetime, timeout: float, quiet: float
+    ) -> dict[str, list]:
+        keys = sorted((sym, candle_period(interval)) for sym in symbols)
+        async with AsyncExitStack() as held:  # one request per key at a time, locked in order
+            for key in keys:
+                await held.enter_async_context(self.bar_locks.setdefault(key, asyncio.Lock()))
+            return await self._candles(symbols, interval, start, timeout, quiet)
 
     async def _candles(
-        self, symbol: str, interval: str, start: datetime, timeout: float, quiet: float
-    ) -> list:
+        self, symbols: list[str], interval: str, start: datetime, timeout: float, quiet: float
+    ) -> dict[str, list]:
         await self._ensure_up()
-        period = f"{interval},a=s"
-        key = (symbol, interval)
-        self.bars[key], buf = {}, {}
-        self.bars_done.discard(key)
+        unit = candle_period(interval)  # asked for as the feed echoes it, or no event matches
+        # Session-aligned, and without the SDK's regular-hours flag (tho=true). Alignment
+        # already keeps intraday candles to the regular session. The flag only harms daily
+        # ones: they come back rebuilt from intraday trades, with about 40% of the day's
+        # volume, some days missing and nothing before late 2022 (docs/probe-results.md).
+        period = f"{unit},a=s"
+        keys = [(sym, unit) for sym in symbols]
+        for key in keys:
+            self.bars[key] = {}
+            self.bars_done.discard(key)
         loop = asyncio.get_running_loop()
+        bufs: dict[tuple[str, str], dict[int, Any]] = {}
         try:
-            await self.streamer.subscribe_candle([symbol], period, start_time=start)
-            deadline, seen, changed = loop.time() + timeout, 0, loop.time()
+            await self.streamer.subscribe_candle(
+                symbols, period, start_time=start, extended_trading_hours=True
+            )
+            deadline, seen, changed = loop.time() + timeout, -1, loop.time()
             while loop.time() < deadline:
                 await asyncio.sleep(0.2)
-                buf = self.bars[key]
-                if len(buf) != seen:
-                    seen, changed = len(buf), loop.time()
-                elif key in self.bars_done or (seen and loop.time() - changed > quiet):
+                count = sum(len(self.bars[k]) for k in keys)
+                if count != seen:
+                    seen, changed = count, loop.time()
+                elif all(k in self.bars_done for k in keys) or (
+                    count and loop.time() - changed > quiet
+                ):
                     break
         finally:
-            buf = self.bars.pop(key, buf)
-            self.bars_done.discard(key)
-            if self.streamer is not None:
-                await self.streamer.unsubscribe_candle(symbol, period)
+            for key in keys:
+                bufs[key] = self.bars.pop(key, {})
+                self.bars_done.discard(key)
+                if self.streamer is not None:
+                    await self.streamer.unsubscribe_candle(
+                        key[0], period, extended_trading_hours=True
+                    )
         cutoff = start.timestamp() * 1000
-        return [e for t, e in sorted(buf.items()) if t >= cutoff and e.close]
+        return {
+            sym: [e for t, e in sorted(bufs[(sym, unit)].items()) if t >= cutoff and e.close]
+            for sym in symbols
+        }
 
     async def _subscribe(self, symbols: list[str]) -> None:
         from tastytrade.dxfeed import Quote, Summary, Trade
@@ -417,9 +536,23 @@ class _Stream:
             self.order.pop(sym, None)
             self.cache.pop(sym, None)
 
+    async def close(self) -> None:
+        task, self.task = self.task, None
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(BaseException):
+                await task
+        self.streamer, self.up = None, None
+        self.cache.clear()
+        self.order.clear()
+
     async def _ensure_up(self) -> None:
         if self.streamer is not None:
             return
+        if not streaming_allowed():
+            raise NotConfigured(
+                "this process does not stream: the recorder holds the DXLink sessions"
+            )
         if self.task is None or self.task.done():
             if self.fails:
                 await asyncio.sleep(min(30.0, 2.0**self.fails))
@@ -452,12 +585,26 @@ class _Stream:
         return {s: _row(self.cache[s]) for s in symbols if s in self.cache}
 
 
+_PERIOD = re.compile(r"(\d+(?:\.\d+)?)?([A-Za-z]+)")
+
+
+def candle_period(period: str) -> str:
+    """A candle period as dxfeed writes it: a single unit carries no count, so 1d is d and 1h is
+    h, while 5m stays 5m. The feed echoes this form in event symbols whatever was asked for."""
+    m = _PERIOD.fullmatch(period.strip())
+    if m is None:
+        return period
+    count, unit = m.groups()
+    return unit if count is None or float(count) == 1 else f"{count}{unit}"
+
+
 def candle_key(event_symbol: str) -> tuple[str, str]:
-    """(symbol, period) of a candle event symbol: SPY{=5m,a=s,tho=true} -> (SPY, 5m). dxfeed
-    may reorder the attributes, so they are parsed rather than matched as a string."""
+    """(symbol, period) of a candle event symbol: SPY{=5m,a=s} -> (SPY, 5m), and
+    SPY{=d,a=s,tho=true} -> (SPY, d). dxfeed may reorder the attributes, so they are parsed
+    rather than matched as a string, and the period is read through candle_period."""
     base, _, attrs = event_symbol.partition("{")
     period = next((a[1:] for a in attrs.rstrip("}").split(",") if a.startswith("=")), "")
-    return base, period
+    return base, candle_period(period)
 
 
 def mark(row: dict) -> float:

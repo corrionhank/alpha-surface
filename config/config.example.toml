@@ -15,3 +15,75 @@ macos = true
 ntfy_url = ""
 # The same hit notifies again only after this many hours.
 cooldown_hours = 24
+
+[collector]
+# The collector service (python -m alphasurface.collector.service, docs/collector.md). Every key
+# is optional; the values shown are the defaults. config/universe.yaml lays its own collector
+# block over these. Times are New York time.
+# Names collected without a universe file. Empty: the index ETFs and single names in
+# config/symbols.toml.
+symbols = []
+# Market metrics (IV rank, IVx, HV, per-expiry IV, every field tastytrade returns): nightly at
+# metrics_at, and every metrics_minutes through the session (0: nightly only).
+metrics_minutes = 15
+metrics_at = "16:30"
+# The close snapshot: every listed contract of every name with options, walked from eod_at (or
+# 10 minutes before an early close) in requests of at most chunk_contracts.
+eod_at = "15:50"
+chunk_contracts = 1500
+# Futures contracts, their metadata and their candles, after the futures session.
+futures_at = "17:15"
+# Request budgets. DXLink allows 10,000 subscription changes a minute; tastytrade publishes no
+# REST quota and answers bursts with 429.
+subscriptions_per_minute = 6000
+rest_per_minute = 20
+# The history backfill runs outside the session unless this is true.
+backfill_in_session = false
+
+[collector.backfill]
+# Candles (OHLC, volume, VWAP, implied vol, open interest) from the DXLink history feed.
+interval = "1d"
+# More candle intervals for the underlyings and for option contracts, e.g. ["1m", "5m", "1h"].
+# The feed keeps little intraday history (docs/probe-results.md); config/universe.yaml sets these.
+intraday = []
+option_intraday = []
+# A finished option job is topped up once it is this many sessions behind (1: every session),
+# and once more the day after its expiry.
+option_topup_sessions = 1
+# Futures contracts: these intervals for every listed contract.
+future_intervals = ["1m", "1d"]
+# Contracts per candle request, and at most this many contracts of history a day.
+batch = 20
+contracts_per_day = 40000
+# How far back to ask for the underlyings' daily candles; the feed serves at most 8,000.
+underlying_years = 30
+# Expired monthlies to try, on a strike grid within expired_band of the spot they traded at.
+# Only used once the probe has found that the feed still serves expired contracts.
+expired_months = 0
+expired_band = 0.15
+# Listed strikes inside the chain's band around spot only (collector.chains.TastytradeChains);
+# false for every listed contract of every root.
+banded = true
+
+[collector.recorder]
+# The intraday option recorder (python -m alphasurface.collector.recorder, docs/collector.md).
+# DXLink sessions it opens (5 a login; the dashboard and the collector hold one each), and the
+# subscriptions each may hold (DXLink allows 25,000).
+sessions = 3
+subscriptions_per_session = 24000
+# How a subscription counts: "event" (each symbol and event type) or "symbol".
+count = "event"
+# Subscription changes a minute across its sessions (DXLink allows 10,000).
+changes_per_minute = 9000
+# Share of the budget kept for strikes that enter a band during the day.
+reserve = 0.1
+recompute_minutes = 30
+# One-minute rows are written every flush_minutes, ticks every tick_flush_seconds.
+flush_minutes = 5
+tick_flush_seconds = 30
+# Seconds DXLink may conflate events over: tick sessions, and sessions feeding rows only.
+tick_aggregation = 0.1
+row_aggregation = 1.0
+# Who gets the budget first, and the core band of a profile that streams every contract.
+order = ["full_ticks_core", "banded_1m", "narrow_1m", "full_ticks_rest"]
+core_band = { std_devs = 2.1, max_dte = 60, min_strikes_each_side = 10 }

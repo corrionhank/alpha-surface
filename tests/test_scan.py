@@ -16,7 +16,6 @@ from alphasurface.collector import scan as cscan
 from alphasurface.config import Config
 from alphasurface.derive import black_scholes as bs
 from alphasurface.derive import scan as sc
-from alphasurface.derive import vehicles as vh
 from alphasurface.storage import reader, schema, writer
 
 NOW = pd.Timestamp("2026-10-07 15:00", tz="UTC")  # 11:00 in New York, a Wednesday
@@ -448,30 +447,3 @@ def test_send_is_off_unless_enabled():
 
 
 # --- Options or the underlying --------------------------------------------------------------
-
-
-def test_vehicle_comparison_by_hand():
-    S, move, days, exp, iv, r = 100.0, 0.05, 10, 30, 0.2, 0.04
-    table, curves = vh.compare(S, move, days, exp, iv, r, 0.0, margin=0.1, n_paths=2000)
-    shares = table.set_index("Vehicle").loc["Shares, 100"]
-    assert shares["P&L at target"] == pytest.approx(500) and shares["P&L if flat"] == 0
-    assert shares["Capital"] == 10_000 and shares["Breakeven"] == pytest.approx(S, abs=0.6)
-    delta_one = table.set_index("Vehicle").loc["Delta one, 10% margin"]
-    assert delta_one["Capital"] == 1_000 and delta_one["Return at target"] == pytest.approx(0.5)
-
-    atm = table[table["Vehicle"].str.startswith("ATM call")].iloc[0]
-    premium = bs.price(S, 100, exp / 252, r, iv, 0, "call") * 100
-    at_target = bs.price(S * 1.05, 100, (exp - days) / 252, r, iv, 0, "call") * 100
-    assert atm["Capital"] == pytest.approx(premium) and atm["Max loss"] == pytest.approx(premium)
-    assert atm["P&L at target"] == pytest.approx(at_target - premium)
-    assert atm["P&L if flat"] < 0  # time decay
-    assert list(curves.columns) == table["Vehicle"].tolist()
-    with pytest.raises(ValueError):
-        vh.compare(S, move, 40, 30, iv, r, 0.0)
-
-
-def test_bearish_vehicles_use_puts_and_short_shares():
-    table, _ = vh.compare(100.0, -0.05, 10, 30, 0.2, 0.04, 0.0, n_paths=500)
-    assert table["Vehicle"].iloc[0] == "Short shares, 100"
-    assert table["Vehicle"].str.contains("put").sum() >= 2
-    assert table.iloc[0]["Max loss"] == math.inf

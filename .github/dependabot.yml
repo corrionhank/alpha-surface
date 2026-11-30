@@ -10,6 +10,15 @@ updates:
       dev-tools:
         patterns: ["pytest*", "ruff", "mypy", "pre-commit"]
 
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      build-tools:
+        patterns: ["vite", "vitest", "@vitejs/*", "typescript", "@types/*"]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -6,6 +6,7 @@
 python -m venv .venv && source .venv/bin/activate
 make install          # editable install with dev tools, then the pre-commit hooks
 make check            # lint, type check, tests
+make web-test         # dashboard type check and tests (Node 24)
 ```
 
 `make install-locked` installs the exact versions CI uses from `requirements-dev.lock`.
@@ -24,7 +25,8 @@ make check            # lint, type check, tests
 ## Rules
 
 - Read-only. Nothing may place, cancel or change an order, including in tests.
-- Data thrift. No bulk or historical pulls from metered or capped sources; top up incrementally.
+- Data thrift. Historical pulls go through the collector's budgets (`collector.pacing`), a batch at
+  a time; everything else tops up incrementally.
 - Secrets live only in `.env` (gitignored). Never print, log or commit them.
 - Writing style: `docs/ai-policy.md`. The UI style guide (`.claude/STYLE_GUIDE.md`) is kept
   locally and not in the repository.
@@ -34,10 +36,10 @@ make check            # lint, type check, tests
 Option chains: implement a class in `src/alphasurface/collector/chains.py` with
 `expirations(symbol)`, `spot(symbol)`, `quote(symbol)` and `chain(symbol, expirations)` returning
 `CHAIN_COLUMNS` (raw quotes only; implied vol and Greeks are solved in `alphasurface.derive`),
-then register it in `PROVIDERS`. Pages and the Screener reach it through the gateway in
-`src/alphasurface/collector/feed.py`, which returns each pull to the caller and appends it to
-`option_chain`, so no page changes.
+then register it in `PROVIDERS`. The API, the collector and the screener reach it through the
+gateway in `src/alphasurface/collector/feed.py`, which returns each pull to the caller and
+appends it to `option_chain`, so nothing downstream changes.
 
-Other data (bars, metrics, reference tables) also enters through `alphasurface.collector.feed`
-or `alphasurface.collector.reference`, which store every pull. Document a new table in
-`docs/schema.md`.
+Other data (bars, metrics, candles) also enters through `alphasurface.collector.feed` or the
+collector's backfill (`alphasurface.collector.history`), which store every pull. Document a new
+table in `docs/schema.md`.

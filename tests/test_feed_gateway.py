@@ -234,10 +234,13 @@ def test_latest_metrics_pulls_only_missing_or_stale(monkeypatch, cfg):
     assert asked == [["NVDA"]] and set(df["symbol"]) == {"SPY", "NVDA"}
 
 
-def test_dividend_yield_units_follow_the_dividend_per_share(cfg):
+def test_dividend_yield_is_a_decimal_whatever_the_dividend_per_share(cfg):
     assert feed.dividend_yield("SPY", config=cfg) == 0.0
-    _daily(cfg, "SPY", [560.0, 560.0])
-    _metrics(cfg, [{"symbol": "SPY", "dividend_yield": 1.25, "dividend_rate_per_share": 7.0}])
+    _daily(cfg, "SPY", [728.0, 728.0])
+    # tastytrade on 2026-11-29: a decimal yield beside a quarterly dividend per share.
+    _metrics(cfg, [{"symbol": "SPY", "dividend_yield": 0.0105, "dividend_rate_per_share": 1.89}])
+    assert feed.dividend_yield("SPY", config=cfg) == pytest.approx(0.0105)
+    _metrics(cfg, [{"symbol": "SPY", "dividend_yield": 1.25}])  # a percent, read as one
     assert feed.dividend_yield("SPY", config=cfg) == pytest.approx(0.0125)
 
 

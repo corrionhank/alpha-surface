@@ -2,13 +2,14 @@
 # Pass extra flags with ARGS, e.g. make scan ARGS="--preset rich --symbols SPY,QQQ".
 
 PY    := $(if $(wildcard .venv/bin/python),.venv/bin/python,python)
+NPM   ?= npm
 IMAGE ?= ghcr.io/corrionhank/alpha-surface:latest
-APP   := src/alphasurface/app.py
 ARGS  ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help install install-locked lock lint format typecheck test cov check run collect \
-        collect-bars scan study docker-build docker-run clean
+.PHONY: help install install-locked lock lint format typecheck test cov check web web-dev \
+        web-test run api collector backfill collect collect-bars scan study docker-build \
+        docker-run clean
 
 help:  ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -45,10 +46,28 @@ cov:  ## Tests with coverage; fails under the floor in pyproject.toml
 check: lint test  ## Lint and tests, then the type check (reported, not enforced yet)
 	-$(MAKE) --no-print-directory typecheck
 
-run:  ## Dashboard on http://localhost:8501
-	$(PY) -m streamlit run $(APP) $(ARGS)
+web:  ## Build the React dashboard into web/dist (needs Node 24)
+	cd web && $(NPM) ci --no-audit --no-fund && $(NPM) run build
 
-collect:  ## tastytrade market metrics and SPY/QQQ chains into the store
+web-dev:  ## Dashboard dev server on http://localhost:5173, proxying /api to make api
+	cd web && $(NPM) run dev
+
+web-test:  ## Dashboard type check and tests
+	cd web && $(NPM) run typecheck && $(NPM) test
+
+run:  ## Dashboard and API on http://localhost:8000 (build the dashboard first: make web)
+	$(PY) -m alphasurface.api.app $(ARGS)
+
+api:  ## API on :8000, reloading on edits (pair with make web-dev)
+	$(PY) -m alphasurface.api.app --reload $(ARGS)
+
+collector:  ## The collector service: metrics, chain snapshots, paced history backfill
+	$(PY) -m alphasurface.collector.service $(ARGS)
+
+backfill:  ## One backfill pass now (make backfill ARGS="--batches 200")
+	$(PY) -m alphasurface.collector.service --once backfill $(ARGS)
+
+collect:  ## One-off: tastytrade market metrics and SPY/QQQ chains into the store
 	$(PY) -m alphasurface.collector.tastytrade_collector $(ARGS)
 
 collect-bars:  ## Top up daily and hourly bars from Yahoo
@@ -65,10 +84,10 @@ docker-build:  ## Build the app image
 	docker build -t $(IMAGE) .
 
 docker-run:  ## Run the image with ./data mounted and .env if present
-	docker run --rm -p 8501:8501 -v "$(CURDIR)/data:/data" \
+	docker run --rm -p 8000:8000 -v "$(CURDIR)/data:/data" \
 		$(if $(wildcard .env),--env-file .env,) $(IMAGE)
 
 clean:  ## Remove caches and build output (never data/)
-	rm -rf build dist .pytest_cache .ruff_cache .mypy_cache htmlcov .coverage coverage.xml
+	rm -rf build dist web/dist .pytest_cache .ruff_cache .mypy_cache htmlcov .coverage coverage.xml
 	find src tests studies -type d -name __pycache__ -prune -exec rm -rf {} +
 	find src -maxdepth 2 -type d -name '*.egg-info' -prune -exec rm -rf {} +

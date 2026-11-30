@@ -1,6 +1,6 @@
-# CI on every push and pull request: lint, types, tests with a coverage floor, a dependency audit
-# and a secret scan, on a clean machine (no stored market data, no credentials; data-dependent
-# tests skip). Pull requests also build the image. CD on main: once the checks pass, build the
+# CI on every push and pull request: lint, types, tests with a coverage floor, the dashboard's
+# type check, tests and build, a dependency audit and a secret scan, on a clean machine (no stored
+# market data, no credentials; data-dependent tests skip). Pull requests also build the image. CD on main: once the checks pass, build the
 # image and publish it to GitHub Container Registry, tagged latest and with the commit SHA.
 name: CI
 
@@ -54,6 +54,25 @@ jobs:
           path: coverage.xml
           if-no-files-found: ignore
 
+  web:
+    name: Dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
   audit:
     name: Dependency audit
     runs-on: ubuntu-latest
@@ -105,7 +124,7 @@ jobs:
 
   image:
     name: Build and publish image
-    needs: [test, audit, secrets]
+    needs: [test, web, audit, secrets]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -21,3 +21,4 @@ tests
 .claude
 *.egg-info
 **/node_modules
+web/dist

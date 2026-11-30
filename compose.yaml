@@ -1,25 +1,67 @@
-# Run on the host:      docker compose up -d
-# Collect on demand:    docker compose run --rm app python -m alphasurface.collector.tastytrade_collector
+# Run on the host:      docker compose up -d --build         (dashboard, collector and recorder; build after every code change)
+# Collector status:     docker compose run --rm collector python -m alphasurface.collector.service --status
+# One task by hand:     docker compose run --rm collector python -m alphasurface.collector.service --once eod
 # Credentials come from .env next to this file (TASTYTRADE_CLIENT_SECRET, TASTYTRADE_REFRESH_TOKEN).
 # The external "hub" network must exist first: docker network create hub
+x-common: &common
+  image: ghcr.io/corrionhank/alpha-surface:latest
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    # The containers always read and write /data, whatever .env sets for local runs.
+    ALPHASURFACE_DATA_DIR: /data
+  volumes:
+    - ${DATA_DIR:-./data}/app:/data
+    # The universe and settings are read from the checkout, so an edit needs a restart, not a build.
+    - ./config:/app/config:ro
+  restart: unless-stopped
+  logging:
+    # The collector runs for years; cap each container's log at three 10 MB files.
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
 services:
   app:
-    image: ghcr.io/corrionhank/alpha-surface:latest
+    <<: *common
     build: .
     ports:
-      - "${BIND_IP:-127.0.0.1}:${ALPHASURFACE_PORT:-8100}:8501"
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      # The container always reads and writes /data, whatever .env sets for local runs.
-      ALPHASURFACE_DATA_DIR: /data
-    volumes:
-      - ${DATA_DIR:-./data}/app:/data
+      - "${BIND_IP:-127.0.0.1}:${ALPHASURFACE_PORT:-8100}:8000"
     networks:
       - default
       - hub
-    restart: unless-stopped
+
+  # The long-running collector (collector.service): metrics, chain snapshots and the paced
+  # history backfill. It never exits on a failed sign-in, so a restart loop cannot get the IP
+  # blocked; it waits and reports the problem on the Collector page.
+  collector:
+    <<: *common
+    command: ["python", "-m", "alphasurface.collector.service"]
+    # Healthy while the service writes its heartbeat (every 30 s busy, every 5 min waiting).
+    healthcheck:
+      test: ["CMD", "python", "-m", "alphasurface.collector.service", "--check"]
+      interval: 60s
+      timeout: 20s
+      start_period: 60s
+    # Time to flush buffered candles and save its place on a stop.
+    stop_grace_period: 2m
+
+  # The intraday option recorder (collector.recorder): one-minute option rows and raw ticks
+  # through each session, on three DXLink sessions of its own (the app and the collector hold
+  # the other two of the five a login allows). Waits outside the session; like the collector,
+  # it never retries a failed sign-in.
+  recorder:
+    <<: *common
+    command: ["python", "-m", "alphasurface.collector.recorder"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "alphasurface.collector.recorder", "--check"]
+      interval: 60s
+      timeout: 20s
+      start_period: 60s
+    # Time to write the last minute's rows and ticks on a stop.
+    stop_grace_period: 1m
 
 networks:
   hub:

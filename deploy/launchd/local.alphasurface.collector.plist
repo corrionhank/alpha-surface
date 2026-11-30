@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- The collector service (collector.service), kept running. It keeps New York time itself, so
+     no hours to shift here. A crash restarts it after five minutes at the soonest; it waits out a
+     failed sign-in instead of exiting. Install steps: deploy/README.md. -->
+<dict>
+	<key>Label</key>
+	<string>local.alphasurface.collector</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__REPO__/.venv/bin/python</string>
+		<string>-m</string>
+		<string>alphasurface.collector.service</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>__REPO__</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PYTHONUNBUFFERED</key>
+		<string>1</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>300</integer>
+	<key>ExitTimeOut</key>
+	<integer>120</integer>
+	<key>StandardOutPath</key>
+	<string>__REPO__/data/logs/collector.log</string>
+	<key>StandardErrorPath</key>
+	<string>__REPO__/data/logs/collector.log</string>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>LowPriorityIO</key>
+	<true/>
+</dict>
+</plist>

@@ -1,7 +1,7 @@
 [project]
 name = "alpha-surface"
 version = "0.2.0"
-description = "Alpha Surface: options and volatility analytics on live tastytrade data. Implied vs realized vol, option chains, a screener, stored for backtests."
+description = "Alpha Surface: whether options are priced rich or cheap (IV rank, volatility risk premium, expected move, term structure) on tastytrade data, and a paced collector that stores it in DuckDB for backtests."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -9,13 +9,14 @@ dependencies = [
     "numpy>=1.26",
     "scipy>=1.12",
     "tastytrade>=12.4,<13",     # unofficial SDK, breaking changes between majors
-    "yfinance>=0.2.50",         # daily and hourly bars, fund data, news, economic calendar
-    "httpx>=0.27",              # tastytrade response hooks, Finnhub, ntfy alerts
+    "yfinance>=0.2.50",         # daily bars, the Cboe vol indices, delayed chains without tastytrade
+    "httpx>=0.27",              # tastytrade response hooks, ntfy alerts, the API's test client
     "duckdb>=0.10",
     "pyarrow>=15.0",            # Parquet read and write
-    "streamlit>=1.58",          # st.iframe, keyed containers, page visibility
-    "plotly>=5.20",             # vol surface and screener charts; price charts use TradingView Lightweight
+    "fastapi>=0.165",           # the HTTP API the React dashboard (web/) reads
+    "uvicorn>=0.49",            # serves the API and the built dashboard
     "python-dotenv>=1.0",
+    "pyyaml>=6.0",              # config/universe.yaml
     "pandas-market-calendars>=5.0",  # NYSE and CME sessions, holidays and early closes (dip.clock)
 ]
 
@@ -90,13 +91,10 @@ markers = [
 
 [tool.coverage.run]
 source = ["src"]
-omit = [
-    "*/alphasurface/app.py",        # Streamlit entrypoint: navigation wiring only
-]
 
 [tool.coverage.report]
-# Floor under the CI measurement (empty store: 47 to 49% on 2026-10-08). Raise it as page tests land.
-fail_under = 55
+# Floor under the CI measurement (empty store: 76.7% on 2026-11-28, after the Streamlit pages left).
+fail_under = 70
 show_missing = false
 skip_covered = true
 precision = 1

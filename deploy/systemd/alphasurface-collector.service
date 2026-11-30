@@ -1,0 +1,21 @@
+[Unit]
+Description=Alpha Surface collector: tastytrade metrics, chain snapshots, paced history backfill
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__REPO__
+Environment=PYTHONUNBUFFERED=1
+ExecStart=__REPO__/.venv/bin/python -m alphasurface.collector.service
+# The service waits out a failed sign-in instead of exiting. A crash restarts it after five
+# minutes, so a loop cannot pile up failed logins and get the IP blocked.
+Restart=on-failure
+RestartSec=300
+# Time to flush buffered candles and save its place.
+TimeoutStopSec=120
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

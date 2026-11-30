@@ -76,6 +76,103 @@ CHAIN_TYPES = {
     "last_trade": "TIMESTAMPTZ",
 }
 
+# Daily (or intraday) candles from the DXLink history feed, options and underlyings alike:
+# what the backfill collects (collector.history). Underlying rows leave expiry, strike and kind
+# empty. imp_volatility and open_interest are as dxfeed sends them.
+CANDLE_TYPES = {
+    "ts": "TIMESTAMPTZ",
+    "symbol": "VARCHAR",
+    "underlying": "VARCHAR",
+    "expiry": "VARCHAR",
+    "strike": "DOUBLE",
+    "kind": "VARCHAR",
+    "interval": "VARCHAR",
+    "open": "DOUBLE",
+    "high": "DOUBLE",
+    "low": "DOUBLE",
+    "close": "DOUBLE",
+    "volume": "DOUBLE",
+    "vwap": "DOUBLE",
+    "imp_volatility": "DOUBLE",
+    "open_interest": "DOUBLE",
+    "collected_at": "TIMESTAMPTZ",
+    "source": "VARCHAR",
+}
+CANDLE_COLUMNS = list(CANDLE_TYPES)
+PK_CANDLE = ["symbol", "interval", "ts"]
+
+# The recorder's one-minute rows (collector.recorder): every streamed contract's latest quote,
+# trade, Greeks and open interest at each minute of the session, with the source's own times.
+QUOTE_1M_TYPES = {
+    "ts": "TIMESTAMPTZ",  # the minute, UTC
+    "underlying": "VARCHAR",
+    "symbol": "VARCHAR",  # streamer symbol, .SPXW261218C7000
+    "root": "VARCHAR",
+    "expiry": "VARCHAR",
+    "strike": "DOUBLE",
+    "kind": "VARCHAR",
+    "profile": "VARCHAR",
+    "tier": "VARCHAR",
+    "bid": "DOUBLE",
+    "ask": "DOUBLE",
+    "bid_size": "DOUBLE",
+    "ask_size": "DOUBLE",
+    "last": "DOUBLE",
+    "last_size": "DOUBLE",
+    "volume": "DOUBLE",  # the day's volume so far
+    "open_interest": "DOUBLE",
+    "iv": "DOUBLE",
+    "delta": "DOUBLE",
+    "gamma": "DOUBLE",
+    "theta": "DOUBLE",
+    "vega": "DOUBLE",
+    "rho": "DOUBLE",
+    "theo": "DOUBLE",
+    "underlying_price": "DOUBLE",
+    "quote_time": "TIMESTAMPTZ",
+    "trade_time": "TIMESTAMPTZ",
+    "greeks_time": "TIMESTAMPTZ",
+    "greeks_from": "VARCHAR",  # tastytrade (its Greeks event) or quotes (solved from the mid)
+}
+QUOTE_1M_COLUMNS = list(QUOTE_1M_TYPES)
+
+# Raw events of the full_ticks names as DXLink delivered them: one row per Quote, Greeks, Trade
+# or Summary event, the fields that event type carries filled and the rest empty.
+TICK_TYPES = {
+    "received_at": "TIMESTAMPTZ",
+    "underlying": "VARCHAR",
+    "symbol": "VARCHAR",
+    "event": "VARCHAR",
+    "time": "TIMESTAMPTZ",  # the source's time: the trade, the Greeks, the later side of a quote
+    "sequence": "DOUBLE",
+    "bid": "DOUBLE",
+    "ask": "DOUBLE",
+    "bid_size": "DOUBLE",
+    "ask_size": "DOUBLE",
+    "bid_time": "TIMESTAMPTZ",
+    "ask_time": "TIMESTAMPTZ",
+    "price": "DOUBLE",
+    "size": "DOUBLE",
+    "change": "DOUBLE",
+    "day_volume": "DOUBLE",
+    "day_turnover": "DOUBLE",
+    "theo": "DOUBLE",
+    "iv": "DOUBLE",
+    "delta": "DOUBLE",
+    "gamma": "DOUBLE",
+    "theta": "DOUBLE",
+    "rho": "DOUBLE",
+    "vega": "DOUBLE",
+    "open_interest": "DOUBLE",
+    "day_open": "DOUBLE",
+    "day_high": "DOUBLE",
+    "day_low": "DOUBLE",
+    "day_close": "DOUBLE",
+    "prev_close": "DOUBLE",
+    "prev_volume": "DOUBLE",
+}
+TICK_COLUMNS = list(TICK_TYPES)
+
 _OHLCV_EMPTY_VIEW = """
 CREATE OR REPLACE VIEW ohlcv AS
 SELECT
@@ -120,6 +217,35 @@ def _chain_view(config: Config) -> str:
     )
 
 
+def _candle_view(config: Config) -> str:
+    """One row per symbol, interval and candle: a top-up re-fetches the last few sessions, and
+    the latest collected copy of a candle wins (an open session's candle is still changing)."""
+    if not _has_parquet(config, "candles"):
+        cols = ", ".join(f"CAST(NULL AS {t}) AS {c}" for c, t in CANDLE_TYPES.items())
+        return f"CREATE OR REPLACE VIEW candles AS SELECT {cols} WHERE FALSE"
+    cols = ", ".join(f"CAST({c} AS {t}) AS {c}" for c, t in CANDLE_TYPES.items())
+    glob = str(config.parquet_dir / "candles" / "**" / "*.parquet").replace("'", "''")
+    return (
+        f"CREATE OR REPLACE VIEW candles AS SELECT {cols} FROM read_parquet('{glob}', "
+        f"hive_partitioning=false, union_by_name=true) "
+        f"QUALIFY row_number() OVER (PARTITION BY {', '.join(PK_CANDLE)} "
+        f"ORDER BY collected_at DESC) = 1"
+    )
+
+
+def _session_view(config: Config, table: str, types: dict[str, str]) -> str:
+    """The recorder's tables, read straight from their files: rows are unique as written."""
+    if not _has_parquet(config, table):
+        cols = ", ".join(f"CAST(NULL AS {t}) AS {c}" for c, t in types.items())
+        return f"CREATE OR REPLACE VIEW {table} AS SELECT {cols} WHERE FALSE"
+    cols = ", ".join(f"CAST({c} AS {t}) AS {c}" for c, t in types.items())
+    glob = str(config.parquet_dir / table / "**" / "*.parquet").replace("'", "''")
+    return (
+        f"CREATE OR REPLACE VIEW {table} AS SELECT {cols} FROM read_parquet('{glob}', "
+        f"hive_partitioning=false, union_by_name=true)"
+    )
+
+
 def ensure_views(conn: duckdb.DuckDBPyConnection, config: Config) -> None:
     if _has_parquet(config):
         cols = ", ".join(OHLCV_COLUMNS)
@@ -131,6 +257,9 @@ def ensure_views(conn: duckdb.DuckDBPyConnection, config: Config) -> None:
     else:
         conn.execute(_OHLCV_EMPTY_VIEW)  # typed empty view before any data exists
     conn.execute(_chain_view(config))
+    conn.execute(_candle_view(config))
+    conn.execute(_session_view(config, "option_quotes_1m", QUOTE_1M_TYPES))
+    conn.execute(_session_view(config, "option_ticks", TICK_TYPES))
 
 
 def connect(config: Config, *, persistent: bool = True) -> duckdb.DuckDBPyConnection:
