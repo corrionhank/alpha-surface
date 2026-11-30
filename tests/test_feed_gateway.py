@@ -240,7 +240,8 @@ def test_dividend_yield_is_a_decimal_whatever_the_dividend_per_share(cfg):
     # tastytrade on 2026-11-29: a decimal yield beside a quarterly dividend per share.
     _metrics(cfg, [{"symbol": "SPY", "dividend_yield": 0.0105, "dividend_rate_per_share": 1.89}])
     assert feed.dividend_yield("SPY", config=cfg) == pytest.approx(0.0105)
-    _metrics(cfg, [{"symbol": "SPY", "dividend_yield": 1.25}])  # a percent, read as one
+    later = NOW + pd.Timedelta(minutes=1)  # a later row, so the latest is not a tie
+    _metrics(cfg, [{"symbol": "SPY", "dividend_yield": 1.25}], at=later)  # a percent
     assert feed.dividend_yield("SPY", config=cfg) == pytest.approx(0.0125)
 
 
