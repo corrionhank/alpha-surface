@@ -137,7 +137,8 @@ def test_a_malformed_token_never_reaches_the_sign_in(monkeypatch):
     monkeypatch.undo()  # conftest's stand-in client; this test needs the real one
     from alphasurface.config import Config, Tastytrade
 
-    bad = Config(data_dir=".", tastytrade=Tastytrade("secret", "eyJhbGciOiJFZERTQSJ9"))
+    token = "eyJhbGciOiJFZERTQSJ9"  # gitleaks:allow (a lone JWT header, {"alg":"EdDSA"})
+    bad = Config(data_dir=".", tastytrade=Tastytrade("secret", token))
     monkeypatch.setattr(tasty, "load_config", lambda: bad)
     monkeypatch.setattr(tasty, "_Client", lambda creds: pytest.fail("sign-in attempted"))
     monkeypatch.setattr(tasty, "_client", None)
