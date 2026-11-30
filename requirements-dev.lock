@@ -1,6 +1,8 @@
 # Pinned dependency set including the dev extra, for reproducible installs (CI, Docker).
 # Pinned from the tested environment (Python 3.13, macOS, 2026-10-08), with anyio, gitpython,
 # pillow, soupsieve, starlette and urllib3 raised to their first versions clear of pip-audit advisories.
+# 2026-11-28: certifi, gitpython and soupsieve raised again (filelock and virtualenv too in the dev set).
+# pillow stays at 12.3.0, below its 13.0.0 fix, because Streamlit 1.58 requires pillow<13.
 # Install: pip install -r requirements-dev.lock && pip install --no-deps -e .
 # Regenerate: make lock
 altair==6.2.1
@@ -11,7 +13,7 @@ attrs==26.1.0
 beautifulsoup4==4.14.3
 blinker==1.9.0
 cachetools==7.1.4
-certifi==2026.5.20
+certifi==2026.10.18
 cffi==2.0.0
 cfgv==3.5.0
 charset-normalizer==3.4.7
@@ -21,9 +23,9 @@ curl-cffi==0.15.0
 distlib==0.4.3
 duckdb==1.5.3
 exchange-calendars==4.13.2
-filelock==4.0.12
+filelock==4.2.1
 gitdb==4.0.12
-gitpython==3.1.60
+gitpython==3.2.1
 h11==0.16.0
 httpcore==1.0.9
 httptools==0.8.0
@@ -81,7 +83,7 @@ ruff==0.15.16
 scipy==1.17.1
 six==1.17.0
 smmap==5.0.3
-soupsieve==2.9.0
+soupsieve==4.0.0
 starlette==1.3.1
 streamlit==1.58.0
 tastytrade==12.4.1
@@ -93,7 +95,7 @@ typing-inspection==0.4.2
 tzdata==2026.2
 urllib3==2.8.0
 uvicorn==0.49.0
-virtualenv==21.14.6
+virtualenv==21.14.13
 watchdog==6.0.0 ; platform_system != "Darwin"
 websockets==16.0
 wsproto==1.3.2

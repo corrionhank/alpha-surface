@@ -79,13 +79,17 @@ gets you in. Run `make` to list every target.
 
 ```bash
 make check        # lint, type check, tests
+make smoke        # what CI runs: a lint for code that cannot run, then the core tests
 make cov          # tests with the coverage floor
 make format       # ruff fixes and formatting
 pre-commit run --all-files
 ```
 
-CI runs lint, a type check, the tests on Python 3.11 and 3.13 with a coverage floor, a
-dependency audit and a secret scan on every push and pull request. See
+CI keeps to what must hold before an image ships, so a mostly working change is never held back. On
+every push and pull request it runs a secret scan, `make smoke` (a lint for code that cannot run,
+then the pricing, implied vol, expected move, storage and config tests, with no page tests) and a build
+that starts the image. The dependency audit only warns. On main it then publishes the image. The full
+suite, the full lint and the type check run locally with `make check`. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Deployment

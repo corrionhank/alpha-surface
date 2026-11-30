@@ -47,6 +47,10 @@ Open work lives in [TODO.md](TODO.md).
 
 ### Changed
 
+- CI keeps to what must hold before an image ships: the secret scan, `make smoke` (a lint for
+  code that cannot run, then the pricing, implied vol, expected move, storage and config tests) and
+  a build that starts the image. The full suite, the type check and the coverage floor run locally
+  with `make check`, and the dependency audit warns instead of blocking the publish.
 - Dashboard: the rail keeps fear and greed and the upcoming calendar; news moved to the News
   page. Wider page gutters on wide screens.
 - Options: Full screen now lifts the whole chain panel over the page, with its header, expiry
@@ -92,6 +96,8 @@ Open work lives in [TODO.md](TODO.md).
 
 ### Fixed
 
+- Risk: the option hedge card says when the benchmark's price or implied vol is missing, instead
+  of reporting no exposure to protect, and its test no longer needs stored data.
 - Research tables had a full border on every cell and no padding: Streamlit's markdown table
   styles overrode the page's. The page's rules now win.
 - Research and Charts headers: outside the session the price is the official close, with the
@@ -105,6 +111,8 @@ Open work lives in [TODO.md](TODO.md).
 
 ### Security
 
+- certifi, gitpython and soupsieve (and filelock and virtualenv in the dev set) raised to their
+  first versions clear of pip-audit advisories. pillow stays at 12.3.0 until Streamlit allows 13.
 - History rewritten: every commit's author email is the GitHub noreply address, and the early
   project brief, requirements log, context handoff and open-decisions docs, which held personal
   details, are gone from history. Gitleaks and GitHub secret scanning find nothing in it.
